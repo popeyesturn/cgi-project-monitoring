@@ -99,6 +99,7 @@ CREATE TABLE IF NOT EXISTS projects (
     team_members         TEXT,
     start_date           TEXT NOT NULL,
     planned_finish_date  TEXT,
+    cycles               INTEGER NOT NULL DEFAULT 1,   -- 1 = satu siklus, 3 = kontrak 3 bulan
     created_by           INTEGER REFERENCES users(id),
     created_at           TEXT NOT NULL
 );
@@ -107,7 +108,8 @@ CREATE TABLE IF NOT EXISTS project_activities (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
     project_id      INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
     template_id     INTEGER REFERENCES activity_templates(id),
-    seq             INTEGER NOT NULL,
+    seq             INTEGER NOT NULL,                  -- urutan aktivitas di proyek (1..N)
+    cycle           INTEGER NOT NULL DEFAULT 1,        -- siklus ke- (untuk fase Project yang diulang)
     phase           TEXT NOT NULL,
     stage           TEXT NOT NULL,
     name            TEXT NOT NULL,
@@ -163,10 +165,24 @@ DEMO_USERS = [
 ]
 
 
+def _migrate(conn):
+    """
+    Menambahkan kolom baru ke database lama (versi sebelumnya) tanpa menghapus data.
+    """
+    def columns(table):
+        return {r["name"] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+
+    if "cycles" not in columns("projects"):
+        conn.execute("ALTER TABLE projects ADD COLUMN cycles INTEGER NOT NULL DEFAULT 1")
+    if "cycle" not in columns("project_activities"):
+        conn.execute("ALTER TABLE project_activities ADD COLUMN cycle INTEGER NOT NULL DEFAULT 1")
+
+
 def init_db(with_demo_projects: bool = True):
     """Membuat tabel + mengisi data awal jika database masih kosong."""
     with get_conn() as conn:
         conn.executescript(SCHEMA)
+        _migrate(conn)
 
         if conn.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 0:
             for name, email, pwd, role in DEMO_USERS:
@@ -237,17 +253,14 @@ def change_password(user_id: int, old_password: str, new_password: str) -> tuple
 # ---------------------------------------------------------------------------
 # Hak akses (role-based access)
 # ---------------------------------------------------------------------------
+# Saat ini SEMUA role (CEO, Head of HR, Project Leader) mendapat akses penuh.
+# Jika nanti ingin dibatasi, cukup ubah dua fungsi di bawah ini.
 def can_create_project(user) -> bool:
-    return user["role"] in (ROLE_HR, ROLE_PL)
+    return user["role"] in ROLES
 
 
 def can_edit_project(user, project) -> bool:
-    """CEO: hanya melihat. HR: semua proyek. Project Leader: proyek yang ia pimpin."""
-    if user["role"] == ROLE_HR:
-        return True
-    if user["role"] == ROLE_PL:
-        return project["leader_id"] == user["id"]
-    return False
+    return user["role"] in ROLES
 
 
 # ---------------------------------------------------------------------------
@@ -297,21 +310,41 @@ def count_projects() -> int:
         return conn.execute("SELECT COUNT(*) FROM projects").fetchone()[0]
 
 
-def create_project(name, client_name, description, leader_id, team_members, start_date: date, created_by) -> int:
+REPEATED_PHASE = "Project"   # fase yang diulang pada kontrak 3 bulan
+CYCLE_OPTIONS = {1: "1 cycle", 3: "3-month contract (Project phase × 3)"}
+
+
+def estimate_duration(cycles: int = 1) -> int:
+    """Total durasi (hari) proyek untuk jumlah siklus tertentu, dihitung dari template SOP."""
+    templates = get_templates()
+    durations = dict(zip(templates["id"], templates["duration_days"]))
+    phase_of = dict(zip(templates["id"], templates["phase"]))
+    with get_conn() as conn:
+        dependencies = {}
+        for d in conn.execute("SELECT * FROM template_dependencies").fetchall():
+            dependencies.setdefault(d["template_id"], []).append(d["predecessor_id"])
+    instances, deps = sch.expand_cycles(list(durations), phase_of, dependencies, REPEATED_PHASE, cycles)
+    schedule = sch.compute_schedule({k: durations[k[0]] for k in instances}, deps, date(2000, 1, 1))
+    return (max(f for _, f in schedule.values()) - date(2000, 1, 1)).days + 1
+
+
+def create_project(name, client_name, description, leader_id, team_members, start_date: date, created_by,
+                   cycles: int = 1) -> int:
     """
     Membuat proyek baru DAN langsung membuat jadwal otomatis:
     1. Simpan data proyek.
-    2. Salin 28 aktivitas SOP menjadi aktivitas proyek.
+    2. Salin aktivitas SOP menjadi aktivitas proyek
+       (cycles = 3 -> fase Project diulang 3x, Pre- & Post-Project sekali).
     3. Hitung planned start & finish dengan scheduler (forward pass).
     4. Simpan dependensi + estimasi tanggal selesai proyek.
     """
     with get_conn() as conn:
         cur = conn.execute(
             """INSERT INTO projects (name, client_name, description, leader_id, team_members,
-                                     start_date, created_by, created_at)
-               VALUES (?,?,?,?,?,?,?,?)""",
+                                     start_date, cycles, created_by, created_at)
+               VALUES (?,?,?,?,?,?,?,?,?)""",
             (name.strip(), client_name.strip(), description, leader_id, team_members,
-             start_date.isoformat(), created_by, now_str()),
+             start_date.isoformat(), cycles, created_by, now_str()),
         )
         project_id = cur.lastrowid
 
@@ -320,39 +353,44 @@ def create_project(name, client_name, description, leader_id, team_members, star
         dependencies = {}
         for d in tdeps:
             dependencies.setdefault(d["template_id"], []).append(d["predecessor_id"])
-        durations = {t["id"]: t["duration_days"] for t in templates}
+        by_id = {t["id"]: t for t in templates}
+        phase_of = {t["id"]: t["phase"] for t in templates}
 
-        schedule = sch.compute_schedule(durations, dependencies, start_date)
+        # (id_template, siklus) -> daftar aktivitas proyek + dependensinya
+        instances, inst_deps = sch.expand_cycles(list(by_id), phase_of, dependencies, REPEATED_PHASE, cycles)
+        durations = {k: by_id[k[0]]["duration_days"] for k in instances}
+        schedule = sch.compute_schedule(durations, inst_deps, start_date)
 
         leader = conn.execute("SELECT name FROM users WHERE id = ?", (leader_id,)).fetchone()
         leader_name = leader["name"] if leader else "Project Leader"
 
-        template_to_activity = {}
-        for t in templates:
-            start, finish = schedule[t["id"]]
+        key_to_activity = {}
+        for seq, key in enumerate(instances, start=1):
+            t = by_id[key[0]]
+            start, finish = schedule[key]
             assignee = leader_name if t["task_owner"] == "Project Leader" else t["task_owner"]
             cur = conn.execute(
                 """INSERT INTO project_activities
-                   (project_id, template_id, seq, phase, stage, name, task_owner, assignee,
+                   (project_id, template_id, seq, cycle, phase, stage, name, task_owner, assignee,
                     duration_days, planned_start, planned_finish, status, updated_at)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                (project_id, t["id"], t["id"], t["phase"], t["stage"], t["name"], t["task_owner"], assignee,
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (project_id, t["id"], seq, key[1], t["phase"], t["stage"], t["name"], t["task_owner"], assignee,
                  t["duration_days"], start.isoformat(), finish.isoformat(), sch.STATUS_NOT_STARTED, now_str()),
             )
-            template_to_activity[t["id"]] = cur.lastrowid
+            key_to_activity[key] = cur.lastrowid
 
-        for template_id, preds in dependencies.items():
+        for key, preds in inst_deps.items():
             for p in preds:
                 conn.execute(
                     "INSERT INTO activity_dependencies (activity_id, predecessor_id) VALUES (?,?)",
-                    (template_to_activity[template_id], template_to_activity[p]),
+                    (key_to_activity[key], key_to_activity[p]),
                 )
 
         project_finish = max(f for _, f in schedule.values())
         conn.execute("UPDATE projects SET planned_finish_date = ? WHERE id = ?",
                      (project_finish.isoformat(), project_id))
         add_log(conn, project_id, created_by,
-                f"Created project '{name}' — schedule generated ({len(templates)} activities, "
+                f"Created project '{name}' — schedule generated ({len(instances)} activities, "
                 f"est. finish {project_finish:%d %b %Y})")
     return project_id
 
@@ -506,7 +544,7 @@ def get_projects_overview(ref_date: date | None = None) -> pd.DataFrame:
     with get_conn() as conn:
         projects = pd.read_sql_query(
             """SELECT p.id, p.name, p.client_name, p.leader_id, u.name AS leader_name,
-                      p.start_date, p.planned_finish_date
+                      p.start_date, p.planned_finish_date, p.cycles
                FROM projects p LEFT JOIN users u ON u.id = p.leader_id ORDER BY p.id DESC""",
             conn,
         )
@@ -527,6 +565,7 @@ def get_projects_overview(ref_date: date | None = None) -> pd.DataFrame:
             "leader_id": p["leader_id"],
             "Project Leader": p["leader_name"],
             "Start": start,
+            "Contract": "3 months" if p["cycles"] > 1 else "1 cycle",
             "Planned Finish": planned_finish,
             "Forecast Finish": forecast_finish,
             "Delay (days)": max((forecast_finish - planned_finish).days, 0) if planned_finish else 0,
@@ -713,7 +752,7 @@ def seed_demo_projects():
     p3 = create_project("TikTok Content — Sehat Bersama Clinic", "Sehat Bersama Clinic",
                         "Educational short-video content.",
                         pls[0], "Nadia (Video Editor), Fajar (Copywriter)",
-                        t - timedelta(days=12), hr)
+                        t - timedelta(days=12), hr, cycles=3)
     _simulate_progress(p3, pls[0], t)
 
     create_project("Instagram Revamp — Urban Gym", "Urban Gym",

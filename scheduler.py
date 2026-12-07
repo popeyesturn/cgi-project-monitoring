@@ -61,6 +61,61 @@ def topological_order(activity_ids, dependencies):
     return ordered
 
 
+def expand_cycles(template_ids, phase_of, dependencies, repeated_phase="Project", cycles=1):
+    """
+    Membuat daftar aktivitas proyek dari template SOP, dengan opsi mengulang
+    fase tertentu beberapa kali (mis. kontrak 3 bulan = fase "Project" diulang 3x).
+
+    Contoh untuk cycles = 3:
+        Pre-Project (sekali) -> Project ke-1 -> Project ke-2 -> Project ke-3 -> Post-Project (sekali)
+
+    template_ids : id template berurutan (1..28)
+    phase_of     : dict {id_template: nama fase}
+    dependencies : dict {id_template: [id_predecessor, ...]}
+
+    Return:
+        instances : list (id_template, siklus) berurutan
+        deps      : dict {(id_template, siklus): [(id_pred, siklus_pred), ...]}
+    """
+    template_ids = list(template_ids)
+    repeated = [t for t in template_ids if phase_of[t] == repeated_phase]
+    if cycles <= 1 or not repeated:
+        instances = [(t, 1) for t in template_ids]
+        deps = {(t, 1): [(p, 1) for p in dependencies.get(t, [])] for t in template_ids}
+        return instances, deps
+
+    rep = set(repeated)
+    first_rep = min(rep)
+    before = [t for t in template_ids if t not in rep and t < first_rep]
+    after = [t for t in template_ids if t not in rep and t > first_rep]
+
+    instances = [(t, 1) for t in before]
+    for c in range(1, cycles + 1):
+        instances += [(t, c) for t in repeated]
+    instances += [(t, 1) for t in after]
+
+    # Aktivitas "penutup" satu siklus = aktivitas berulang yang tidak menjadi predecessor aktivitas berulang lain
+    rep_ends = [t for t in repeated if not any(t in dependencies.get(o, []) for o in repeated)]
+
+    deps = {}
+    for t, c in instances:
+        preds = []
+        for p in dependencies.get(t, []):
+            if t in rep and p in rep:
+                preds.append((p, c))                      # di dalam siklus yang sama
+            elif t in rep:
+                if c == 1:
+                    preds.append((p, 1))                  # siklus 1 menunggu Pre-Project
+            elif p in rep:
+                preds.append((p, cycles))                 # Post-Project menunggu siklus terakhir
+            else:
+                preds.append((p, 1))
+        if t in rep and c > 1 and not any(p in rep for p in dependencies.get(t, [])):
+            preds += [(e, c - 1) for e in rep_ends]       # siklus berikutnya mulai setelah siklus sebelumnya selesai
+        deps[(t, c)] = preds
+    return instances, deps
+
+
 def compute_schedule(durations, dependencies, project_start: date):
     """
     Menghitung jadwal BASELINE (rencana awal) seluruh aktivitas.

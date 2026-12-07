@@ -16,13 +16,18 @@ from ui import inject_css
 st.set_page_config(page_title="CGI Project Scheduling & Monitoring", page_icon="📊", layout="wide")
 
 
+# Naikkan angka versi ini setiap kali struktur database berubah,
+# supaya database online otomatis diperbarui setelah upload ke GitHub.
+SCHEMA_VERSION = 2
+
+
 @st.cache_resource
-def setup_database():
+def setup_database(version: int):
     db.init_db()
-    return True
+    return version
 
 
-setup_database()
+setup_database(SCHEMA_VERSION)
 
 
 def login_page():

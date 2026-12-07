@@ -17,6 +17,11 @@ today = db.today()
 acts = db.get_project_activities(project["id"], today)
 can_edit = db.can_edit_project(user, project)
 
+
+def cycle_tag(r):
+    """Penanda siklus untuk proyek kontrak 3 bulan, mis. ' (Cycle 2)'."""
+    return f" (Cycle {r['cycle']})" if project["cycles"] > 1 and r["phase"] == db.REPEATED_PHASE else ""
+
 # ---------------- Ringkasan ----------------
 counts = acts["flag"].value_counts()
 c1, c2, c3, c4, c5 = st.columns(5)
@@ -40,9 +45,9 @@ with tab_monitor:
         view = view[view["flag"].isin(flag_filter)]
     view["flag"] = view["flag"].apply(badge)
     st.dataframe(
-        view[["seq", "stage", "name", "assignee", "duration_days", "predecessors", "planned_start",
+        view[["seq", "cycle", "stage", "name", "assignee", "duration_days", "predecessors", "planned_start",
               "planned_finish", "actual_start", "actual_finish", "status", "flag", "notes"]].rename(columns={
-            "seq": "No", "stage": "Stage", "name": "Activity", "assignee": "Assigned To",
+            "seq": "No", "cycle": "Cycle", "stage": "Stage", "name": "Activity", "assignee": "Assigned To",
             "duration_days": "Duration", "predecessors": "Predecessor", "planned_start": "Planned Start",
             "planned_finish": "Planned Finish", "actual_start": "Actual Start", "actual_finish": "Actual Finish",
             "status": "Status", "flag": "Schedule", "notes": "Notes",
@@ -56,13 +61,13 @@ with tab_monitor:
 # ---------------- Tab 2: Update status ----------------
 with tab_update:
     if not can_edit:
-        st.info("Only the Head of HR or this project's Project Leader can update activities.")
+        st.info("You do not have permission to update activities.")
     else:
         # Default: aktivitas pertama yang belum selesai
         open_ids = acts[acts["status"] != sch.STATUS_COMPLETED]["id"].tolist()
         ids = acts["id"].astype(int).tolist()
         default_id = open_ids[0] if open_ids else ids[0]
-        labels = {int(r["id"]): f"#{r['seq']} {r['name']}  ·  {r['status']}" for _, r in acts.iterrows()}
+        labels = {int(r["id"]): f"#{r['seq']} {r['name']}{cycle_tag(r)}  ·  {r['status']}" for _, r in acts.iterrows()}
         activity_id = st.selectbox("Activity", ids, index=ids.index(default_id), format_func=labels.get)
         a = acts[acts["id"] == activity_id].iloc[0]
 
@@ -123,7 +128,7 @@ with tab_ca:
             ids = acts["id"].astype(int).tolist()
             priority = problem["id"].astype(int).tolist()
             default_id = priority[0] if priority else ids[0]
-            labels = {int(r["id"]): f"#{r['seq']} {r['name']}  ·  {r['flag']}" for _, r in acts.iterrows()}
+            labels = {int(r["id"]): f"#{r['seq']} {r['name']}{cycle_tag(r)}  ·  {r['flag']}" for _, r in acts.iterrows()}
             with st.form("add_ca", clear_on_submit=True):
                 activity_id = st.selectbox("Related activity", ids, index=ids.index(default_id),
                                            format_func=labels.get)
@@ -150,4 +155,4 @@ with tab_ca:
                         flash("Status updated.")
                         st.rerun()
     else:
-        st.info("Only the Head of HR or this project's Project Leader can add corrective actions.")
+        st.info("You do not have permission to add corrective actions.")

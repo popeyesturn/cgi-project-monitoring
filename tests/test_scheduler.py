@@ -44,6 +44,21 @@ def test_circular_dependency_is_rejected():
     raise AssertionError("Circular dependency harus ditolak")
 
 
+def test_three_cycle_expansion():
+    ids = [a[0] for a in SOP_ACTIVITIES]
+    phase_of = {a[0]: a[1] for a in SOP_ACTIVITIES}
+    durations = {a[0]: a[5] for a in SOP_ACTIVITIES}
+    instances, deps = sch.expand_cycles(ids, phase_of, SOP_DEPENDENCIES, "Project", 3)
+    assert len(instances) == 9 + 16 * 3 + 3                      # 60 aktivitas
+    assert deps[(10, 1)] == [(9, 1)]                            # siklus 1 menunggu Pre-Project
+    assert deps[(10, 2)] == [(25, 1)]                           # siklus 2 menunggu siklus 1 selesai
+    assert deps[(26, 1)] == [(25, 3)]                           # Post-Project menunggu siklus 3
+    s = sch.compute_schedule({k: durations[k[0]] for k in instances}, deps, date(2026, 12, 1))
+    assert max(f for _, f in s.values()) == date(2026, 12, 1) + timedelta(days=151 - 1)
+    one, _ = sch.expand_cycles(ids, phase_of, SOP_DEPENDENCIES, "Project", 1)
+    assert len(one) == 28
+
+
 def test_flags():
     d = date(2026, 12, 10)
     assert sch.schedule_flag("Not Started", date(2026, 12, 9), date(2026, 12, 12), None, d) == "At Risk"
@@ -107,6 +122,13 @@ def test_database_end_to_end(tmp_path=None):
     # Corrective action
     db.add_corrective_action(pid, a2, "Issue", "Action", "Andi", start, user["id"])
     assert len(db.get_corrective_actions(pid)) == 1
+
+    # Kontrak 3 bulan
+    pid3 = db.create_project("Test 3M", "Client Y", "", 3, "", start, user["id"], cycles=3)
+    acts3 = db.get_project_activities(pid3)
+    assert len(acts3) == 60 and sorted(acts3["cycle"].unique().tolist()) == [1, 2, 3]
+    assert db.get_project(pid3)["planned_finish_date"] == start + timedelta(days=150)
+    assert db.estimate_duration(1) == 59 and db.estimate_duration(3) == 151
 
     # Reschedule ditolak karena sudah ada aktivitas berjalan
     ok, _ = db.reschedule_project(pid, start + timedelta(days=3), user["id"])

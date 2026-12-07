@@ -9,8 +9,8 @@ Fitur (sesuai PRD):
 |---|---|---|
 | Dashboard | Dashboard | Total / ongoing / completed / delayed project, ringkasan proyek, upcoming deadlines, recent activity |
 | Project Management | Projects | Membuat, melihat, mengedit, dan menghapus proyek |
-| Automated Project Scheduling | Projects | Jadwal 28 aktivitas SOP dibuat otomatis dari tanggal mulai proyek |
-| Gantt Chart Visualization | Gantt Chart | Timeline baseline (rencana) dan forecast (berdasarkan progres nyata) |
+| Automated Project Scheduling | Projects | Jadwal aktivitas SOP dibuat otomatis dari tanggal mulai proyek; pilihan kontrak 1 siklus atau 3 bulan |
+| Gantt Chart Visualization | Gantt Chart | Timeline baseline & forecast, skala harian/mingguan/bulanan, tanggal mulai proyek |
 | Activity Monitoring | Activities | Status aktivitas, PIC, tanggal aktual, indikator *At Risk* / *Delayed* |
 | Corrective Action Documentation | Activities → Corrective Actions | Mencatat masalah, tindakan perbaikan, PIC, target, dan status |
 | Settings | Settings | Profil, ganti password, preferensi tampilan, master data SOP |
@@ -40,12 +40,15 @@ Browser akan terbuka otomatis di `http://localhost:8501`.
 Saat pertama dijalankan, database `data/cgi_pm.db` dibuat otomatis dan diisi akun demo, 28 aktivitas SOP, dan 4 proyek contoh.
 
 ### Akun demo
-| Role | Email | Password | Hak akses |
-|---|---|---|---|
-| CEO | ceo@cgi.id | ceo123 | Hanya melihat (view-only) |
-| Head of HR | hr@cgi.id | hr123 | Semua proyek: buat, edit, hapus, update aktivitas |
-| Project Leader | andi@cgi.id | pl123 | Buat proyek; edit/update proyek yang ia pimpin |
-| Project Leader | dewi@cgi.id | pl123 | Sama seperti di atas |
+| Role | Email | Password |
+|---|---|---|
+| CEO | ceo@cgi.id | ceo123 |
+| Head of HR | hr@cgi.id | hr123 |
+| Project Leader | andi@cgi.id | pl123 |
+| Project Leader | dewi@cgi.id | pl123 |
+
+Semua role mendapat **akses penuh**: membuat, mengedit, dan menghapus proyek, meng-update aktivitas, serta mencatat corrective action.
+Kalau nanti ingin dibatasi, ubah fungsi `can_create_project` dan `can_edit_project` di `database.py`.
 
 ---
 
@@ -194,6 +197,10 @@ Template adalah aktivitas standar dari SOP. Saat proyek baru dibuat, template **
 
 Contoh (mulai 1 Desember 2026): aktivitas 1 (1 hari) berlangsung 1–1 Des, aktivitas 3 (2 hari) 3–4 Des, aktivitas 10 *Audit* (7 hari) 11–17 Des. Total 59 hari, sehingga proyek selesai 28 Januari 2027.
 
+**Kontrak 3 bulan:** saat membuat proyek, pilih *3 months*. Pre-Project (#1–9, 10 hari) dijalankan sekali, fase Project (#10–25, 46 hari) diulang 3 kali, lalu Post-Project (#26–28, 3 hari) sekali di akhir. Totalnya 60 aktivitas dan **151 hari**. Setiap siklus baru dimulai setelah siklus sebelumnya selesai.
+
+**Skala Gantt Chart:** *Daily* menampilkan setiap tanggal dalam satu bulan (pilih bulannya, Sabtu/Minggu diarsir), *Weekly* menandai setiap hari Senin, dan *Monthly* menampilkan bulan kalender penuh.
+
 **Indikator monitoring**
 | Indikator | Arti |
 |---|---|
@@ -209,7 +216,7 @@ Contoh (mulai 1 Desember 2026): aktivitas 1 (1 hari) berlangsung 1–1 Des, akti
 - Tanggal aktual tidak boleh di masa depan, dan actual finish tidak boleh sebelum actual start.
 - Tanggal mulai proyek hanya bisa diubah selama semua aktivitas masih *Not Started*.
 
-Untuk mengubah urutan aktivitas atau membuat beberapa aktivitas berjalan paralel, edit `SOP_DEPENDENCIES` di `sop_data.py`, lalu reset database (Settings → Data → Reset database, login sebagai HR).
+Untuk mengubah urutan aktivitas atau membuat beberapa aktivitas berjalan paralel, edit `SOP_DEPENDENCIES` di `sop_data.py`, lalu reset database (Settings → Data → Reset database).
 
 ## 7. Pengujian
 

@@ -53,11 +53,10 @@ with tab_admin:
     st.markdown("##### Users")
     st.dataframe(db.get_users(), hide_index=True)
 
-    if user["role"] == db.ROLE_HR:
-        st.markdown("##### Reset demo data")
-        st.caption("Deletes ALL projects and restores the demo accounts and sample projects.")
-        sure = st.checkbox("I understand that all data will be reset.")
-        if st.button("Reset database", disabled=not sure):
-            db.reset_database()
-            st.session_state.clear()
-            st.rerun()
+    st.markdown("##### Reset demo data")
+    st.caption("Deletes ALL projects and restores the demo accounts and sample projects.")
+    sure = st.checkbox("I understand that all data will be reset.")
+    if st.button("Reset database", disabled=not sure):
+        db.reset_database()
+        st.session_state.clear()
+        st.rerun()

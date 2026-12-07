@@ -28,15 +28,21 @@ if db.can_create_project(user):
                                      format_func=lambda i: leader_names[i])
             start = c4.date_input("Project start date *", value=db.today(), format="DD/MM/YYYY")
             team = st.text_input("Project team members", placeholder="e.g. Rizky (Designer), Nadia (Video Editor)")
-            st.caption("After saving, the system generates the schedule for all 28 SOP activities "
-                       "(finish-to-start, 7-day calendar).")
+            cycles = st.radio(
+                "Contract duration *", [1, 3], horizontal=True,
+                format_func=lambda c: (f"1 cycle ({db.estimate_duration(1)} days)" if c == 1 else
+                                       f"3 months — Project phase repeated 3× ({db.estimate_duration(3)} days)"),
+            )
+            st.caption("After saving, the system generates the schedule from the SOP activities "
+                       "(finish-to-start, 7-day calendar). For a 3-month contract, Pre-Project runs once, "
+                       "the Project phase (activities 10–25) is repeated 3 times, and Post-Project runs once at the end.")
             submitted = st.form_submit_button("Create project & generate schedule", type="primary")
 
         if submitted:
             if not name.strip() or not client.strip():
                 st.error("Project name and client name are required.")
             else:
-                pid = db.create_project(name, client, description, leader_id, team, start, user["id"])
+                pid = db.create_project(name, client, description, leader_id, team, start, user["id"], cycles)
                 st.session_state["selected_project_id"] = pid
                 project = db.get_project(pid)
                 st.success(
@@ -55,30 +61,57 @@ with st.expander("📋 SOP activity template used for scheduling"):
     )
 
 # ---------------- Daftar proyek ----------------
+@st.dialog("Delete project")
+def confirm_delete(project_id: int, project_name: str):
+    st.write(f"Are you sure you want to delete **{project_name}**?")
+    st.caption("All activities, corrective actions, and history of this project will be permanently deleted.")
+    c1, c2 = st.columns(2)
+    if c1.button("Cancel", key="cancel_delete"):
+        st.rerun()
+    if c2.button("Yes, delete", type="primary", key="confirm_delete"):
+        db.delete_project(project_id)
+        if st.session_state.get("selected_project_id") == project_id:
+            st.session_state.pop("selected_project_id", None)
+        flash(f"Project '{project_name}' deleted.")
+        st.rerun()
+
+
 st.subheader("Project List")
 overview = db.get_projects_overview()
 if overview.empty:
     st.info("No projects yet.")
     st.stop()
 
-if user["role"] == db.ROLE_PL and st.toggle("Show only my projects", value=False):
-    overview = overview[overview["leader_id"] == user["id"]]
-
-status_filter = st.multiselect("Filter by status", ["Not Started", "Ongoing", "At Risk", "Delayed", "Completed"])
+f1, f2 = st.columns([3, 1])
+status_filter = f1.multiselect("Filter by status", ["Not Started", "Ongoing", "At Risk", "Delayed", "Completed"])
 if status_filter:
     overview = overview[overview["Status"].isin(status_filter)]
+if user["role"] == db.ROLE_PL and f2.toggle("Only projects I lead", value=False):
+    overview = overview[overview["leader_id"] == user["id"]]
 
-table = overview.copy()
-table["Status"] = table["Status"].apply(badge)
-st.dataframe(
-    table[["Project", "Client", "Project Leader", "Start", "Planned Finish", "Status", "Progress (%)"]],
-    hide_index=True,
-    column_config={
-        "Progress (%)": st.column_config.ProgressColumn("Progress", min_value=0, max_value=100, format="%.0f%%"),
-        "Start": st.column_config.DateColumn(format="DD MMM YYYY"),
-        "Planned Finish": st.column_config.DateColumn(format="DD MMM YYYY"),
-    },
-)
+widths = [3, 1.6, 1.2, 1.2, 1.2, 1.3, 1.6, 0.6, 0.6]
+header = st.columns(widths)
+for col, title in zip(header, ["Project", "Leader", "Contract", "Start", "Planned Finish", "Status", "Progress", "", ""]):
+    col.markdown(f"**{title}**")
+
+for _, r in overview.iterrows():
+    pid = int(r["id"])
+    cols = st.columns(widths, vertical_alignment="center")
+    cols[0].markdown(f"**{r['Project']}**  \n<span class='muted'>{r['Client']}</span>", unsafe_allow_html=True)
+    cols[1].write(r["Project Leader"] or "-")
+    cols[2].write(r["Contract"])
+    cols[3].write(fmt_date(r["Start"]))
+    cols[4].write(fmt_date(r["Planned Finish"]))
+    cols[5].write(badge(r["Status"]))
+    cols[6].progress(min(int(r["Progress (%)"]), 100), text=f"{r['Progress (%)']:.0f}%")
+    if cols[7].button("", key=f"view_{pid}", icon=":material/visibility:", help="View details"):
+        st.session_state["selected_project_id"] = pid
+    if db.can_edit_project(user, r) and cols[8].button("", key=f"delete_{pid}", icon=":material/delete:",
+                                                       help="Delete project"):
+        confirm_delete(pid, r["Project"])
+
+if overview.empty:
+    st.caption("No projects match the filter.")
 
 # ---------------- Detail proyek ----------------
 st.divider()
@@ -106,16 +139,17 @@ with info_left:
     st.markdown(f"**Team:** {project['team_members'] or '-'}")
 with info_right:
     st.markdown(f"**Start date:** {fmt_date(project['start_date'])}")
+    st.markdown(f"**Contract:** {'3 months (Project phase × 3)' if project['cycles'] > 1 else '1 cycle'}")
     st.markdown(f"**Estimated duration:** {(project['planned_finish_date'] - project['start_date']).days + 1} days")
     st.markdown(f"**Description:** {project['description'] or '-'}")
 
 st.markdown("##### Generated Schedule")
-schedule = acts[["seq", "phase", "stage", "name", "task_owner", "assignee", "duration_days", "predecessors",
+schedule = acts[["seq", "cycle", "phase", "stage", "name", "task_owner", "assignee", "duration_days", "predecessors",
                  "planned_start", "planned_finish", "status", "flag"]].copy()
 schedule["flag"] = schedule["flag"].apply(badge)
 st.dataframe(
     schedule.rename(columns={
-        "seq": "No", "phase": "Phase", "stage": "Stage", "name": "Activity", "task_owner": "Task Owner",
+        "seq": "No", "cycle": "Cycle", "phase": "Phase", "stage": "Stage", "name": "Activity", "task_owner": "Task Owner",
         "assignee": "Assigned To", "duration_days": "Duration (days)", "predecessors": "Predecessor",
         "planned_start": "Planned Start", "planned_finish": "Planned Finish", "status": "Status",
         "flag": "Schedule",
@@ -154,13 +188,3 @@ if db.can_edit_project(user, project):
                 st.rerun()
             else:
                 st.error(msg)
-
-    if user["role"] == db.ROLE_HR:
-        with st.expander("🗑️ Delete project"):
-            confirm = st.checkbox(f"I understand that '{project['name']}' and all its data will be deleted.",
-                                  key=f"confirm_delete_{project['id']}")
-            if st.button("Delete project", disabled=not confirm, type="primary"):
-                db.delete_project(project["id"])
-                st.session_state.pop("selected_project_id", None)
-                flash("Project deleted.")
-                st.rerun()

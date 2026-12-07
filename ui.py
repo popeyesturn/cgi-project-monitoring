@@ -76,8 +76,6 @@ def page_header(title: str, subtitle: str = ""):
     st.title(title)
     if subtitle:
         st.markdown(f"<span class='muted'>{subtitle}</span>", unsafe_allow_html=True)
-    if current_user() and current_user()["role"] == db.ROLE_CEO:
-        st.caption("👁️ You have view-only access (CEO).")
 
 
 def select_project(label: str = "Select project"):
