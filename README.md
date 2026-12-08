@@ -75,6 +75,10 @@ Kalau nanti ingin dibatasi, ubah fungsi `can_create_project` dan `can_edit_proje
 
 ---
 
+## Tampilan
+Desain mengikuti panduan prototype Figma: palet Deep Plum (#342756), Purple (#7963A6), dan Lavender (#B7A7D9); status berwarna (Completed hijau, In Progress kuning, Not Started ungu, Delayed merah); sidebar dengan logo; breadcrumb; notifikasi aktivitas terlambat; serta nama contoh yang umum (*Project 1*, *Client Name*, *Project Leader 1*).
+Warna tema diatur di `.streamlit/config.toml` dan `ui.py`. Logo placeholder ada di folder `assets/`. Untuk memakai logo asli CGI, ganti file `assets/logo.png` dan `assets/logo_icon.png` dengan nama file yang sama.
+
 ## 4. Struktur kode (untuk dijelaskan saat sidang)
 
 ```
@@ -84,7 +88,9 @@ cgi-project-monitoring/
 ├── scheduler.py      ← logika penjadwalan otomatis (forward pass, finish-to-start)
 ├── sop_data.py       ← 28 aktivitas SOP + durasi (SLA) + dependensi
 ├── auth.py           ← hashing password
-├── ui.py             ← komponen tampilan bersama (warna status, pemilih proyek)
+├── ui.py             ← design system: warna, status pill, kartu, tabel, header halaman
+├── assets/           ← logo (placeholder)
+├── .streamlit/config.toml ← warna tema
 ├── views/
 │   ├── dashboard.py  ← halaman Dashboard
 │   ├── projects.py   ← halaman Projects (+ automated scheduling)

@@ -93,10 +93,11 @@ def test_database_end_to_end(tmp_path=None):
 
     assert db.count_projects() == 4
     overview = db.get_projects_overview()
-    statuses = dict(zip(overview["Client"], overview["Status"]))
-    assert statuses["Kopi Nusantara"] == "Completed"
-    assert statuses["Batik Lestari"] == "Delayed"
-    assert statuses["Urban Gym"] == "Not Started"
+    statuses = dict(zip(overview["Project"], overview["Status"]))
+    assert statuses["Project 1"] == "Completed"
+    assert statuses["Project 2"] == "Delayed"
+    assert statuses["Project 3"] == "In Progress"
+    assert statuses["Project 4"] == "Not Started"
 
     user = db.authenticate("hr@cgi.id", "hr123")
     assert user and user["role"] == db.ROLE_HR

@@ -4,12 +4,15 @@ from datetime import date, timedelta
 
 import pandas as pd
 import plotly.express as px
+import plotly.graph_objects as go
 import streamlit as st
 
 import database as db
-from ui import STATUS_COLORS, badge, fmt_date, page_header, select_project
+from ui import (BAR_COLORS, BORDER, MUTED, PHASE_TITLES, PLUM, PURPLE, SOFT, TEXT, actual_range, card, days, esc, fmt_date,
+                html, page_header, pill, select_project, stage_header, stat_card)
 
 DAY_MS = 24 * 60 * 60 * 1000
+STATUS_ORDER = ["Completed", "In Progress", "Not Started", "At Risk", "Delayed"]
 
 
 def month_start(d: date) -> date:
@@ -20,7 +23,8 @@ def next_month(d: date) -> date:
     return (d.replace(day=28) + timedelta(days=4)).replace(day=1)
 
 
-page_header("Gantt Chart", "Visual timeline of project activities, durations, dependencies, and progress.")
+page_header("Gantt Chart", "Visual timeline of project activities, durations, dependencies, and progress.",
+            ["Gantt Chart"])
 
 project = select_project()
 if project is None:
@@ -30,126 +34,151 @@ today = db.today()
 acts = db.get_project_activities(project["id"], today)
 multi_cycle = project["cycles"] > 1
 
-# ---------------- Ringkasan tanggal proyek ----------------
+# ---------------- Tanggal penting proyek ----------------
 forecast_finish = acts["forecast_finish"].max()
 delay = (forecast_finish - project["planned_finish_date"]).days
 m1, m2, m3, m4 = st.columns(4)
-m1.metric("Project start date", fmt_date(project["start_date"]))
-m2.metric("Planned finish", fmt_date(project["planned_finish_date"]))
-m3.metric("Forecast finish", fmt_date(forecast_finish),
-          delta=f"+{delay} days" if delay > 0 else None, delta_color="inverse")
-m4.metric("Total duration (planned)",
-          f"{(project['planned_finish_date'] - project['start_date']).days + 1} days",
-          help="3-month contract: Project phase repeated 3×" if multi_cycle else None)
+with m1:
+    stat_card("Project Start Date", fmt_date(project["start_date"]), "Day 1 of the schedule")
+with m2:
+    stat_card("Estimated Finish (planned)", fmt_date(project["planned_finish_date"]), "latest planned finish date",
+              PURPLE)
+with m3:
+    stat_card("Forecast Finish", fmt_date(forecast_finish),
+              f"+{delay} days behind plan" if delay > 0 else "on schedule",
+              BAR_COLORS["Delayed"] if delay > 0 else BAR_COLORS["Completed"])
+with m4:
+    stat_card("Total Duration (planned)",
+              f"{(project['planned_finish_date'] - project['start_date']).days + 1} days",
+              f"{len(acts)} activities" + (" · Project phase × 3" if multi_cycle else ""), BAR_COLORS["Not Started"])
 
 # ---------------- Pengaturan tampilan ----------------
-views = ["Planned (baseline)", "Forecast (based on actual progress)"]
-default_view = st.session_state.get("pref_gantt_view", views[0])
-c1, c2 = st.columns([1.3, 1])
-view = c1.radio("Timeline", views, index=views.index(default_view), horizontal=True)
-scale = c2.radio("Scale", ["Daily", "Weekly", "Monthly"], index=1, horizontal=True)
+pref_scale = st.session_state.get("pref_gantt_scale", "Week")
+pref_view = st.session_state.get("pref_gantt_view", "Planned")
+c1, c2, c3 = st.columns([1.2, 1.4, 1.4])
+scale = c1.radio("Timeline view", ["Day", "Week", "Month"], index=["Day", "Week", "Month"].index(pref_scale),
+                 horizontal=True)
+view = c2.radio("Schedule", ["Planned", "Forecast"], index=["Planned", "Forecast"].index(pref_view),
+                horizontal=True, help="Planned = baseline generated from the SOP. "
+                                      "Forecast = recalculated from actual progress (delays push later activities).")
 
-f1, f2, f3 = st.columns(3)
-phases = f1.multiselect("Phase", ["Pre-Project", "Project", "Post-Project"],
-                        default=["Pre-Project", "Project", "Post-Project"])
-cycles_shown = list(range(1, project["cycles"] + 1))
+f1, f2, f3, f4 = st.columns(4)
+phases = f1.multiselect("Phase", ["Pre-Project", "Project", "Post-Project"])
+owners = f2.multiselect("Task owner", sorted(acts["task_owner"].unique().tolist()))
+statuses = f3.multiselect("Status", STATUS_ORDER)
+cycles_shown = []
 if multi_cycle:
-    cycles_shown = f2.multiselect("Cycle (Project phase)", cycles_shown, default=cycles_shown,
-                                  format_func=lambda c: f"Cycle {c}")
+    cycles_shown = f4.multiselect("Cycle", list(range(1, project["cycles"] + 1)), format_func=lambda c: f"Cycle {c}")
 
-data = acts[acts["phase"].isin(phases)].copy()
-data = data[(data["phase"] != db.REPEATED_PHASE) | (data["cycle"].isin(cycles_shown))]
-
-if view.startswith("Planned"):
-    data["Start"] = data["planned_start"]
-    data["Finish"] = data["planned_finish"]
+data = acts.copy()
+if view == "Planned":
+    data["Start"], data["Finish"] = data["planned_start"], data["planned_finish"]
 else:
-    data["Start"] = data["forecast_start"]
-    data["Finish"] = data["forecast_finish"]
+    data["Start"], data["Finish"] = data["forecast_start"], data["forecast_finish"]
 
-# Rentang kalender: dari tanggal 1 bulan mulai sampai akhir bulan selesai (bulan penuh)
-first_day = month_start(min(project["start_date"], acts["forecast_start"].min()))
+# Rentang kalender: tanggal 1 bulan mulai s/d akhir bulan selesai (bulan penuh)
+first_day = month_start(min(project["start_date"], data["Start"].min()))
 last_day = next_month(max(project["planned_finish_date"], forecast_finish)) - timedelta(days=1)
 
-if scale == "Daily":
-    months = []
-    m = first_day
+if phases:
+    data = data[data["phase"].isin(phases)]
+if owners:
+    data = data[data["task_owner"].isin(owners)]
+if statuses:
+    data = data[data["display_status"].isin(statuses)]
+if cycles_shown:
+    data = data[(data["phase"] != db.REPEATED_PHASE) | data["cycle"].isin(cycles_shown)]
+
+if scale == "Day":
+    months, m = [], first_day
     while m <= last_day:
         months.append(m)
         m = next_month(m)
     default_month = month_start(today) if month_start(today) in months else months[0]
-    chosen = f3.selectbox("Month", months, index=months.index(default_month), format_func=lambda d: d.strftime("%B %Y"))
+    chosen = c3.selectbox("Month", months, index=months.index(default_month),
+                          format_func=lambda d: d.strftime("%B %Y"))
     range_start, range_end = chosen, next_month(chosen) - timedelta(days=1)
-    # Hanya aktivitas yang berlangsung di bulan tersebut
     data = data[(data["Start"] <= range_end) & (data["Finish"] >= range_start)]
 else:
     range_start, range_end = first_day, last_day
 
 if data.empty:
-    st.info("No activities to show for the selected filters / month.")
+    st.info("No activities match the selected filters" + (" in this month." if scale == "Day" else "."))
     st.stop()
 
-# Plotly memakai tanggal akhir eksklusif -> +1 hari agar aktivitas 1 hari terlihat penuh 1 kotak
+# ---------------- Susun baris: header fase & sub-bagian + aktivitas ----------------
+rows, header_rows = [], []
+phase, stage = None, None
+for _, r in data.iterrows():
+    if r["phase"] != phase:
+        phase, stage = r["phase"], None
+        label = f"<b>{PHASE_TITLES.get(phase, phase).upper()}</b>"
+        rows.append(label)
+        header_rows.append((len(rows) - 1, "phase"))
+    sh = stage_header(r, multi_cycle)
+    if sh != stage:
+        stage = sh
+        rows.append(f"<span style='color:{PURPLE}'><b>{esc(sh)}</b></span>")
+        header_rows.append((len(rows) - 1, "stage"))
+    name = r["name"] if len(r["name"]) <= 44 else r["name"][:44] + "…"
+    rows.append(f"{r['seq']:02d}  {esc(name)}")
+
+# Label baris untuk setiap aktivitas (urutannya sama dengan loop di atas)
+header_idx = {h for h, _ in header_rows}
+activity_labels = [row for idx, row in enumerate(rows) if idx not in header_idx]
+data = data.assign(Row=activity_labels)
+
 data["StartTS"] = pd.to_datetime(data["Start"])
-data["EndTS"] = pd.to_datetime(data["Finish"]) + timedelta(days=1)
-
-
-def label(r):
-    name = r["name"] if len(r["name"]) <= 42 else r["name"][:42] + "…"
-    tag = f" · C{r['cycle']}" if multi_cycle and r["phase"] == db.REPEATED_PHASE else ""
-    return f"{r['seq']:02d}. {name}{tag}"
-
-
-data["Activity"] = data.apply(label, axis=1)
-data["Schedule"] = data["flag"]
-data["Planned"] = data.apply(lambda r: f"{fmt_date(r['planned_start'])} – {fmt_date(r['planned_finish'])}", axis=1)
-data["Actual"] = data.apply(
-    lambda r: f"{fmt_date(r['actual_start'])} – {fmt_date(r['actual_finish'])}" if r["actual_start"] else "-", axis=1
-)
+data["EndTS"] = pd.to_datetime(data["Finish"]) + timedelta(days=1)   # tanggal akhir eksklusif
+data["Status"] = data["display_status"]
+data["Dates"] = data.apply(lambda r: f"{fmt_date(r['Start'])} – {fmt_date(r['Finish'])}", axis=1)
+data["Actual"] = data.apply(actual_range, axis=1)
 
 fig = px.timeline(
-    data,
-    x_start="StartTS",
-    x_end="EndTS",
-    y="Activity",
-    color="Schedule",
-    color_discrete_map=STATUS_COLORS,
-    category_orders={"Activity": data["Activity"].tolist(),
-                     "Schedule": ["Completed", "Completed Late", "On Track", "At Risk", "Delayed"]},
-    hover_data={
-        "StartTS": False, "EndTS": False, "Activity": False,
-        "stage": True, "cycle": multi_cycle, "assignee": True, "duration_days": True, "predecessors": True,
-        "status": True, "Planned": True, "Actual": True,
-    },
-    labels={"stage": "Stage", "cycle": "Cycle", "assignee": "Assigned to", "duration_days": "Duration (days)",
-            "predecessors": "Predecessor", "status": "Status"},
+    data, x_start="StartTS", x_end="EndTS", y="Row", color="Status",
+    color_discrete_map=BAR_COLORS,
+    category_orders={"Row": rows, "Status": STATUS_ORDER},
+    hover_name="name",
+    hover_data={"StartTS": False, "EndTS": False, "Row": False, "Status": True, "stage": True,
+                "task_owner": True, "assignee": True, "duration_days": True, "predecessors": True,
+                "Dates": True, "Actual": True},
+    labels={"stage": "Stage", "task_owner": "Task owner", "assignee": "Assigned to",
+            "duration_days": "SLA (days)", "predecessors": "Dependency", "Dates": f"{view} dates"},
 )
-fig.update_yaxes(autorange="reversed", title=None)
+# Baris judul (fase / sub-bagian) tidak punya batang: tambahkan titik tak terlihat agar barisnya tetap muncul
+fig.add_trace(go.Scatter(x=[pd.Timestamp(range_start)] * len(header_rows), y=[rows[h] for h, _ in header_rows],
+                         mode="markers", marker=dict(opacity=0), hoverinfo="skip", showlegend=False))
+for idx, kind in header_rows:
+    fig.add_shape(type="rect", xref="paper", x0=0, x1=1, y0=idx - 0.5, y1=idx + 0.5, yref="y",
+                  fillcolor=SOFT if kind == "phase" else "#FBFAFD", line_width=0, layer="below")
+
+fig.update_yaxes(categoryorder="array", categoryarray=rows, autorange="reversed", title=None,
+                 tickfont=dict(size=12, color=TEXT), showgrid=False)
+fig.update_traces(marker_line_width=0, selector=dict(type="bar"))
 
 x_range = [range_start.isoformat(), (range_end + timedelta(days=1)).isoformat()]
-if scale == "Daily":
-    # Setiap tanggal dalam 1 bulan ditampilkan + hari (Mon, Tue, ...); Sabtu & Minggu diberi warna abu-abu
+if scale == "Day":
     fig.update_xaxes(range=x_range, dtick=DAY_MS, tick0=range_start.isoformat(), tickformat="%d<br>%a",
-                     title=range_start.strftime("%B %Y"))
+                     title=dict(text=range_start.strftime("%B %Y"), font=dict(color=PLUM)))
     d = range_start
     while d <= range_end:
         if d.weekday() >= 5:
             fig.add_vrect(x0=d.isoformat(), x1=(d + timedelta(days=1)).isoformat(),
-                          fillcolor="#94a3b8", opacity=0.12, line_width=0, layer="below")
+                          fillcolor="#B7A7D9", opacity=0.12, line_width=0, layer="below")
         d += timedelta(days=1)
-elif scale == "Weekly":
+elif scale == "Week":
     first_monday = range_start - timedelta(days=range_start.weekday())
     fig.update_xaxes(range=x_range, dtick=7 * DAY_MS, tick0=first_monday.isoformat(), tickformat="%d %b",
-                     title="Week starting (Monday)")
+                     title=dict(text="Weeks (starting Monday)", font=dict(color=MUTED, size=12)))
 else:
     fig.update_xaxes(range=x_range, dtick="M1", tick0=range_start.isoformat(), tickformat="%B %Y",
                      ticklabelmode="period", title=None)
     m = next_month(range_start)
     while m <= range_end:
-        fig.add_vline(x=m.isoformat(), line_width=1, line_color="#cbd5e1")
+        fig.add_vline(x=m.isoformat(), line_width=1, line_color="#CFC6E3")
         m = next_month(m)
 
-fig.update_xaxes(side="top", showgrid=True, gridcolor="#e2e8f0")
+fig.update_xaxes(side="top", showgrid=True, gridcolor=BORDER, tickfont=dict(color=MUTED))
 
 
 def marker(day: date, text: str, color: str):
@@ -158,31 +187,46 @@ def marker(day: date, text: str, color: str):
                       line=dict(color=color, width=2, dash="dot"))
         fig.add_annotation(x=day.isoformat(), y=0, yref="paper", yanchor="bottom", xanchor="left", xshift=3,
                            text=text, showarrow=False, font=dict(color=color, size=11),
-                           bgcolor="rgba(255,255,255,0.85)")
+                           bgcolor="rgba(255,255,255,0.9)")
 
 
-marker(project["start_date"], "Project start", "#16a34a")
-marker(today, "Today", "#dc2626")
+marker(project["start_date"], "Project start", "#17663A")
+marker(today, "Today", "#A32929")
 
-fig.update_layout(height=max(420, 26 * len(data) + 180), margin=dict(l=10, r=10, t=70, b=60),
-                  legend_title_text="Schedule", legend=dict(orientation="h", y=-0.01, yanchor="top"),
-                  bargap=0.25)
-st.plotly_chart(fig)
-
-st.caption(
-    "**Planned (baseline)** = schedule generated from the SOP when the project was created. "
-    "**Forecast** = recalculated from actual start/finish dates, so delays push the following activities "
-    "(finish-to-start). **Daily** shows every date of the selected month (weekends shaded), "
-    "**Weekly** marks every Monday, **Monthly** shows whole calendar months. Hover over a bar for details."
+fig.update_layout(
+    height=max(420, 28 * len(rows) + 170), margin=dict(l=10, r=10, t=70, b=60),
+    plot_bgcolor="#FFFFFF", paper_bgcolor="#FFFFFF", bargap=0.3,
+    legend=dict(title=None, orientation="h", y=-0.01, yanchor="top", x=0),
+    hoverlabel=dict(bgcolor="#FFFFFF", bordercolor=BORDER, font=dict(color=TEXT)),
+    font=dict(color=TEXT),
 )
+with st.container(border=True):
+    st.plotly_chart(fig)
+    st.caption("Day view shows every date of the selected month (weekends shaded). Week view marks every Monday. "
+               "Month view shows whole calendar months. Dotted lines mark the project start and today.")
 
-with st.expander("Activity table"):
-    table = data[["seq", "cycle", "name", "duration_days", "predecessors", "planned_start", "planned_finish",
-                  "forecast_start", "forecast_finish", "status", "flag"]].copy()
-    table["flag"] = table["flag"].apply(badge)
-    st.dataframe(table.rename(columns={
-        "seq": "No", "cycle": "Cycle", "name": "Activity", "duration_days": "Duration",
-        "predecessors": "Predecessor", "planned_start": "Planned Start", "planned_finish": "Planned Finish",
-        "forecast_start": "Forecast Start", "forecast_finish": "Forecast Finish",
-        "status": "Status", "flag": "Schedule",
-    }), hide_index=True)
+# ---------------- Panel detail aktivitas ----------------
+st.markdown("#### Activity Detail")
+ids = data["id"].astype(int).tolist()
+labels = {int(r["id"]): f"{r['seq']:02d}. {r['name']}" + (f" (Cycle {r['cycle']})" if multi_cycle and
+          r["phase"] == db.REPEATED_PHASE else "") for _, r in data.iterrows()}
+open_ids = data[data["status"] != "Completed"]["id"].astype(int).tolist()
+activity_id = st.selectbox("Select an activity", ids, index=ids.index(open_ids[0]) if open_ids else 0,
+                           format_func=labels.get)
+a = data[data["id"] == activity_id].iloc[0]
+cas = db.get_corrective_actions(project["id"])
+cas = cas[cas["activity_id"] == activity_id]
+info = [
+    ("Phase / Stage", f"{esc(a['phase'])} · {esc(a['stage'])}"), ("Task Owner", esc(a["task_owner"])),
+    ("Assigned To", esc(a["assignee"] or "-")), ("SLA", days(a["duration_days"])),
+    ("Planned", f"{fmt_date(a['planned_start'])} – {fmt_date(a['planned_finish'])}"),
+    ("Forecast", f"{fmt_date(a['forecast_start'])} – {fmt_date(a['forecast_finish'])}"),
+    ("Actual", a["Actual"]), ("Dependency", esc(a["predecessors"])),
+    ("Status", pill(a["display_status"])), ("Notes", esc(a["notes"] or "-")),
+    ("Corrective Actions", f"{len(cas)} recorded"),
+]
+grid = "".join(f"<div><div class='cgi-info-label'>{k}</div><div class='cgi-info-value'>{v}</div></div>"
+               for k, v in info)
+card(labels[activity_id], f"<div class='cgi-info-grid'>{grid}</div>")
+st.page_link("views/activities.py", label="Update status or add a corrective action in Activities",
+             icon=":material/edit:")

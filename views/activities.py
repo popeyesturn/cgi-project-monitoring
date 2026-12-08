@@ -1,13 +1,19 @@
-"""Activities — monitoring & update status aktivitas + corrective action (PRD: Activity Monitoring & Corrective Action Documentation)."""
+"""Activities — monitoring & update status aktivitas + corrective action
+(PRD: Activity Monitoring & Corrective Action Documentation)."""
 
 import streamlit as st
 
 import database as db
 import scheduler as sch
-from ui import badge, current_user, flash, fmt_date, page_header, select_project
+from ui import (BAR_COLORS, PHASE_TITLES, activity_label, actual_range, card, current_user, days, esc, flash,
+                fmt_date, html, wrap,
+                page_header, pill, progress_bar, select_project, stage_header, stat_card, table)
+
+STATUS_ORDER = ["Completed", "In Progress", "Not Started", "At Risk", "Delayed"]
 
 user = current_user()
-page_header("Activities", "Monitor activity progress, update statuses, and document corrective actions.")
+page_header("Activities", "Monitor activity progress, update statuses, and document corrective actions.",
+            ["Activities"])
 
 project = select_project()
 if project is None:
@@ -15,144 +21,190 @@ if project is None:
 
 today = db.today()
 acts = db.get_project_activities(project["id"], today)
+cas_all = db.get_corrective_actions(project["id"])
 can_edit = db.can_edit_project(user, project)
-
-
-def cycle_tag(r):
-    """Penanda siklus untuk proyek kontrak 3 bulan, mis. ' (Cycle 2)'."""
-    return f" (Cycle {r['cycle']})" if project["cycles"] > 1 and r["phase"] == db.REPEATED_PHASE else ""
+multi_cycle = project["cycles"] > 1
 
 # ---------------- Ringkasan ----------------
-counts = acts["flag"].value_counts()
-c1, c2, c3, c4, c5 = st.columns(5)
-c1.metric("Activities", len(acts))
-c2.metric("Completed", int((acts["status"] == sch.STATUS_COMPLETED).sum()))
-c3.metric("In Progress", int((acts["status"] == sch.STATUS_IN_PROGRESS).sum()))
-c4.metric("At Risk", int(counts.get("At Risk", 0)))
-c5.metric("Delayed", int(counts.get("Delayed", 0)))
+counts = acts["display_status"].value_counts()
+progress = sch.progress_percent(list(acts["duration_days"]), list(acts["status"]))
+s0, s1, s2, s3, s4 = st.columns([1.4, 1, 1, 1, 1])
+with s0:
+    html(f"<div class='cgi-stat'><div class='cgi-stat-label'>Overall Progress</div>"
+         f"<div class='cgi-stat-value'>{progress:.0f}%</div>{progress_bar(progress)}</div>")
+with s1:
+    stat_card("Completed", int((acts["status"] == sch.STATUS_COMPLETED).sum()), f"of {len(acts)} activities",
+              BAR_COLORS["Completed"])
+with s2:
+    stat_card("In Progress", int(counts.get("In Progress", 0)), "currently running", BAR_COLORS["In Progress"])
+with s3:
+    stat_card("Not Started", int(counts.get("Not Started", 0)), "waiting", BAR_COLORS["Not Started"])
+with s4:
+    stat_card("Delayed / At Risk", int(counts.get("Delayed", 0) + counts.get("At Risk", 0)), "need attention",
+              BAR_COLORS["Delayed"])
 
-tab_monitor, tab_update, tab_ca = st.tabs(["📋 Activity Monitoring", "✏️ Update Status", "🛠️ Corrective Actions"])
+# ---------------- Pencarian & filter ----------------
+f0, f1, f2, f3 = st.columns([1.6, 1, 1, 1])
+search = f0.text_input("Search activity", placeholder="Search by activity name…")
+phases = f1.multiselect("Phase", ["Pre-Project", "Project", "Post-Project"])
+owners = f2.multiselect("Task owner", sorted(acts["task_owner"].unique().tolist()))
+statuses = f3.multiselect("Status", STATUS_ORDER)
 
-# ---------------- Tab 1: Monitoring ----------------
-with tab_monitor:
-    f1, f2 = st.columns(2)
-    status_filter = f1.multiselect("Status", sch.ACTIVITY_STATUSES)
-    flag_filter = f2.multiselect("Schedule", ["On Track", "At Risk", "Delayed", "Completed", "Completed Late"])
-    view = acts.copy()
-    if status_filter:
-        view = view[view["status"].isin(status_filter)]
-    if flag_filter:
-        view = view[view["flag"].isin(flag_filter)]
-    view["flag"] = view["flag"].apply(badge)
-    st.dataframe(
-        view[["seq", "cycle", "stage", "name", "assignee", "duration_days", "predecessors", "planned_start",
-              "planned_finish", "actual_start", "actual_finish", "status", "flag", "notes"]].rename(columns={
-            "seq": "No", "cycle": "Cycle", "stage": "Stage", "name": "Activity", "assignee": "Assigned To",
-            "duration_days": "Duration", "predecessors": "Predecessor", "planned_start": "Planned Start",
-            "planned_finish": "Planned Finish", "actual_start": "Actual Start", "actual_finish": "Actual Finish",
-            "status": "Status", "flag": "Schedule", "notes": "Notes",
-        }),
-        hide_index=True,
-        height=500,
-    )
-    st.caption("**At Risk** = should have started but not started yet. "
-               "**Delayed** = planned finish date has passed but the activity is not completed.")
+view = acts
+if search.strip():
+    view = view[view["name"].str.lower().str.contains(search.strip().lower(), regex=False)]
+if phases:
+    view = view[view["phase"].isin(phases)]
+if owners:
+    view = view[view["task_owner"].isin(owners)]
+if statuses:
+    view = view[view["display_status"].isin(statuses)]
 
-# ---------------- Tab 2: Update status ----------------
-with tab_update:
-    if not can_edit:
-        st.info("You do not have permission to update activities.")
-    else:
-        # Default: aktivitas pertama yang belum selesai
-        open_ids = acts[acts["status"] != sch.STATUS_COMPLETED]["id"].tolist()
-        ids = acts["id"].astype(int).tolist()
-        default_id = open_ids[0] if open_ids else ids[0]
-        labels = {int(r["id"]): f"#{r['seq']} {r['name']}{cycle_tag(r)}  ·  {r['status']}" for _, r in acts.iterrows()}
-        activity_id = st.selectbox("Activity", ids, index=ids.index(default_id), format_func=labels.get)
-        a = acts[acts["id"] == activity_id].iloc[0]
 
-        st.markdown(
-            f"Planned: **{fmt_date(a['planned_start'])} – {fmt_date(a['planned_finish'])}** "
-            f"({a['duration_days']} days) · Predecessor: **{a['predecessors']}** · {badge(a['flag'])}"
-        )
+def ca_cell(activity_id):
+    c = cas_all[cas_all["activity_id"] == activity_id]
+    if c.empty:
+        return "<span class='muted'>—</span>"
+    latest = c.iloc[0]
+    text = latest["action"] if len(latest["action"]) <= 40 else latest["action"][:40] + "…"
+    return wrap(f"{pill(latest['status'])}<br><span class='muted' style='font-size:0.78rem'>{esc(text)}</span>")
 
-        with st.form(f"update_activity_{activity_id}"):
-            status = st.radio("Status", sch.ACTIVITY_STATUSES,
-                              index=sch.ACTIVITY_STATUSES.index(a["status"]), horizontal=True)
-            assignee = st.text_input("Assigned to (person / team)", value=a["assignee"] or "")
-            d1, d2 = st.columns(2)
-            actual_start = d1.date_input("Actual start", value=a["actual_start"] or today,
-                                         max_value=today, format="DD/MM/YYYY")
-            actual_finish = d2.date_input("Actual finish (for Completed)", value=a["actual_finish"] or today,
-                                          max_value=today, format="DD/MM/YYYY")
-            notes = st.text_area("Progress notes", value=a["notes"] or "")
-            st.caption("Not Started → actual dates are cleared. In Progress → only actual start is saved.")
-            if st.form_submit_button("Save update", type="primary"):
-                ok, msg = db.update_activity(activity_id, status, assignee, actual_start, actual_finish,
-                                             notes, user["id"])
-                if ok:
-                    flash(msg)
-                    st.rerun()
-                else:
-                    st.error(msg)
 
-# ---------------- Tab 3: Corrective actions ----------------
-with tab_ca:
-    cas = db.get_corrective_actions(project["id"])
+# ---------------- Tabel per fase (bisa dibuka/tutup) ----------------
+if view.empty:
+    st.info("No activities match the search / filters.")
+for phase in ["Pre-Project", "Project", "Post-Project"]:
+    part = view[view["phase"] == phase]
+    if part.empty:
+        continue
+    done = int((part["status"] == sch.STATUS_COMPLETED).sum())
+    with st.expander(f"**{PHASE_TITLES[phase]}** · {done}/{len(part)} completed", expanded=True):
+        rows, stage = [], None
+        for _, r in part.iterrows():
+            sh = stage_header(r, multi_cycle)
+            if sh != stage:
+                stage = sh
+                rows.append(("subgroup", sh))
+            rows.append([
+                f"{r['seq']:02d}", wrap(f"<b>{esc(r['name'])}</b>" + (
+                    f"<br><span class='muted' style='font-size:0.78rem'>{esc(r['assignee'])}</span>"
+                    if r["assignee"] and r["assignee"] != r["task_owner"] else "")),
+                esc(r["task_owner"]), f"{r['duration_days']} d", fmt_date(r["planned_start"]),
+                fmt_date(r["planned_finish"]), esc(r["predecessors"]), pill(r["display_status"]),
+                ca_cell(r["id"]),
+            ])
+        html(table(["No", "Activity", "Task Owner", "SLA", "Start Date", "Finish Date", "Dependency", "Status",
+                    "Corrective Action"], rows))
 
-    problem = acts[acts["flag"].isin(["Delayed", "At Risk", "Completed Late"])]
-    without_ca = problem[~problem["seq"].isin(cas["seq"].dropna().astype(int))] if not cas.empty else problem
-    if not without_ca.empty:
-        st.warning("Activities with schedule issues and no corrective action yet: " +
-                   ", ".join(f"#{s} {n}" for s, n in zip(without_ca["seq"], without_ca["name"])))
+st.caption("Status **Delayed** = planned finish date has passed but the activity is not completed. "
+           "**At Risk** = planned start date has passed but the activity has not started. "
+           "These flags are shown automatically; the status you chose is not changed.")
 
-    if cas.empty:
-        st.caption("No corrective actions recorded for this project.")
-    else:
-        show = cas.copy()
-        show["status"] = show["status"].apply(badge)
-        st.dataframe(
-            show[["id", "seq", "activity", "issue", "action", "pic", "due_date", "status", "created_by",
-                  "created_at"]].rename(columns={
-                "id": "ID", "seq": "No", "activity": "Activity", "issue": "Issue", "action": "Corrective Action",
-                "pic": "PIC", "due_date": "Due Date", "status": "Status", "created_by": "Recorded By",
-                "created_at": "Recorded At",
-            }),
-            hide_index=True,
-        )
+# ---------------- Panel detail aktivitas ----------------
+st.markdown("#### Activity Detail")
+pool = view if not view.empty else acts
+ids = pool["id"].astype(int).tolist()
+labels = {int(r["id"]): activity_label(r, multi_cycle) + f"  ·  {r['display_status']}" for _, r in pool.iterrows()}
+open_ids = pool[pool["status"] != sch.STATUS_COMPLETED]["id"].astype(int).tolist()
+default_id = st.session_state.get("activity_detail_id")
+if default_id not in ids:
+    default_id = open_ids[0] if open_ids else ids[0]
+activity_id = st.selectbox("Select an activity", ids, index=ids.index(default_id), format_func=labels.get)
+st.session_state["activity_detail_id"] = activity_id
+a = acts[acts["id"] == activity_id].iloc[0]
 
-    if can_edit:
-        left, right = st.columns(2)
-        with left:
-            st.markdown("##### Add corrective action")
-            ids = acts["id"].astype(int).tolist()
-            priority = problem["id"].astype(int).tolist()
-            default_id = priority[0] if priority else ids[0]
-            labels = {int(r["id"]): f"#{r['seq']} {r['name']}{cycle_tag(r)}  ·  {r['flag']}" for _, r in acts.iterrows()}
-            with st.form("add_ca", clear_on_submit=True):
-                activity_id = st.selectbox("Related activity", ids, index=ids.index(default_id),
-                                           format_func=labels.get)
-                issue = st.text_area("Issue / obstacle *", placeholder="What happened? Why is it late?")
-                action = st.text_area("Corrective action / follow-up *", placeholder="What will be done?")
-                pic = st.text_input("PIC", value=project["leader_name"] or "")
-                due = st.date_input("Target date", value=today, format="DD/MM/YYYY")
-                if st.form_submit_button("Save corrective action", type="primary"):
-                    if not issue.strip() or not action.strip():
-                        st.error("Issue and corrective action are required.")
+left, right = st.columns([1.1, 1])
+with left:
+    info = [
+        ("Phase / Stage", f"{esc(a['phase'])} · {esc(a['stage'])}"), ("Task Owner", esc(a["task_owner"])),
+        ("SLA", days(a["duration_days"])), ("Dependency", esc(a["predecessors"])),
+        ("Planned", f"{fmt_date(a['planned_start'])} – {fmt_date(a['planned_finish'])}"),
+        ("Forecast", f"{fmt_date(a['forecast_start'])} – {fmt_date(a['forecast_finish'])}"),
+        ("Actual", actual_range(a)),
+        ("Status", pill(a["display_status"])),
+    ]
+    grid = "".join(f"<div><div class='cgi-info-label'>{k}</div><div class='cgi-info-value'>{v}</div></div>"
+                   for k, v in info)
+    card(activity_label(a, multi_cycle), f"<div class='cgi-info-grid' style='grid-template-columns:repeat(2,1fr)'>"
+                                         f"{grid}</div>")
+
+with right:
+    with st.container(border=True):
+        st.markdown("**Update Status**")
+        if not can_edit:
+            st.info("You do not have permission to update activities.")
+        else:
+            with st.form(f"update_activity_{activity_id}"):
+                status = st.radio("Status", sch.ACTIVITY_STATUSES,
+                                  index=sch.ACTIVITY_STATUSES.index(a["status"]), horizontal=True)
+                assignee = st.text_input("Assigned to (person / team)", value=a["assignee"] or "")
+                d1, d2 = st.columns(2)
+                actual_start = d1.date_input("Actual start", value=a["actual_start"] or today,
+                                             max_value=today, format="DD/MM/YYYY")
+                actual_finish = d2.date_input("Actual finish", value=a["actual_finish"] or today,
+                                              max_value=today, format="DD/MM/YYYY")
+                notes = st.text_area("Progress notes", value=a["notes"] or "", height=80)
+                st.caption("In Progress → only actual start is saved. Not Started → actual dates are cleared.")
+                if st.form_submit_button("Save update", type="primary"):
+                    ok, msg = db.update_activity(activity_id, status, assignee, actual_start, actual_finish,
+                                                 notes, user["id"])
+                    if ok:
+                        flash(msg)
+                        st.rerun()
                     else:
-                        db.add_corrective_action(project["id"], activity_id, issue, action, pic, due, user["id"])
-                        flash("Corrective action saved.")
-                        st.rerun()
-        with right:
-            if not cas.empty:
-                st.markdown("##### Update corrective action status")
-                with st.form("update_ca"):
-                    ca_id = st.selectbox("Corrective action ID", cas["id"].astype(int).tolist(),
-                                         format_func=lambda i: f"#{i} — " + cas.loc[cas['id'] == i, 'issue'].iloc[0][:50])
-                    new_status = st.radio("Status", db.CA_STATUSES, horizontal=True)
-                    if st.form_submit_button("Update status"):
-                        db.update_corrective_action_status(ca_id, new_status, user["id"])
-                        flash("Status updated.")
-                        st.rerun()
-    else:
-        st.info("You do not have permission to add corrective actions.")
+                        st.error(msg)
+
+# ---------------- Corrective action untuk aktivitas ini ----------------
+st.markdown("#### Corrective Action")
+cas = cas_all[cas_all["activity_id"] == activity_id]
+if cas.empty:
+    st.caption("No corrective action recorded for this activity yet.")
+for _, c in cas.iterrows():
+    with st.container(border=True):
+        h1, h2 = st.columns([4, 1])
+        h1.markdown(f"**#{c['id']} · Issue:** {esc(c['issue'])}", unsafe_allow_html=True)
+        h2.markdown(pill(c["status"]), unsafe_allow_html=True)
+        html(f"<div><b>Corrective action / follow-up:</b> {esc(c['action'])}</div>"
+             f"<div class='muted' style='font-size:0.8rem;margin-top:4px'>PIC: {esc(c['pic'] or '-')} · "
+             f"Target: {fmt_date(db.to_date(c['due_date']))} · Recorded by {esc(c['created_by'] or '-')} "
+             f"on {esc(c['created_at'][:16])}</div>")
+        if can_edit:
+            with st.expander("Edit"):
+                with st.form(f"edit_ca_{c['id']}"):
+                    issue = st.text_area("Issue / obstacle", value=c["issue"])
+                    action = st.text_area("Corrective action / follow-up", value=c["action"])
+                    e1, e2, e3 = st.columns(3)
+                    pic = e1.text_input("PIC", value=c["pic"] or "")
+                    due = e2.date_input("Target date", value=db.to_date(c["due_date"]) or today, format="DD/MM/YYYY")
+                    ca_status = e3.selectbox("Status", db.CA_STATUSES, index=db.CA_STATUSES.index(c["status"]))
+                    if st.form_submit_button("Save changes", type="primary"):
+                        if not issue.strip() or not action.strip():
+                            st.error("Issue and corrective action cannot be empty.")
+                        else:
+                            db.update_corrective_action(int(c["id"]), issue, action, pic, due, ca_status, user["id"])
+                            flash("Corrective action updated.")
+                            st.rerun()
+
+if can_edit:
+    with st.expander("➕ Add corrective action for this activity", expanded=cas.empty and
+                     a["display_status"] in ("Delayed", "At Risk")):
+        with st.form(f"add_ca_{activity_id}", clear_on_submit=True):
+            issue = st.text_area("Issue / obstacle *", placeholder="What happened? Why is it late?")
+            action = st.text_area("Corrective action / follow-up *", placeholder="What will be done, and by whom?")
+            e1, e2 = st.columns(2)
+            pic = e1.text_input("PIC", value=project["leader_name"] or "")
+            due = e2.date_input("Target date", value=today, format="DD/MM/YYYY")
+            if st.form_submit_button("Save corrective action", type="primary"):
+                if not issue.strip() or not action.strip():
+                    st.error("Issue and corrective action are required.")
+                else:
+                    db.add_corrective_action(project["id"], activity_id, issue, action, pic, due, user["id"])
+                    flash("Corrective action saved.")
+                    st.rerun()
+
+with st.expander(f"All corrective actions in this project ({len(cas_all)})"):
+    rows = [[f"#{c['id']}", wrap(f"{int(c['seq']):02d}. {esc(c['activity'])}" if c["activity"] else "-"),
+             wrap(esc(c["issue"])), wrap(esc(c["action"])), esc(c["pic"] or "-"), fmt_date(db.to_date(c["due_date"])), pill(c["status"])]
+            for _, c in cas_all.iterrows()]
+    html(table(["ID", "Activity", "Issue", "Corrective Action", "PIC", "Target", "Status"], rows,
+               empty="No corrective actions recorded."))

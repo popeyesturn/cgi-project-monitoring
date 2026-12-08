@@ -157,11 +157,12 @@ CREATE TABLE IF NOT EXISTS activity_logs (
 """
 
 # Akun demo (bisa diganti lewat halaman Settings)
+# Nama sengaja dibuat umum (bukan nama orang fiktif); bisa diganti di halaman Settings.
 DEMO_USERS = [
-    ("Budi Santoso", "ceo@cgi.id", "ceo123", ROLE_CEO),
-    ("Sari Wulandari", "hr@cgi.id", "hr123", ROLE_HR),
-    ("Andi Pratama", "andi@cgi.id", "pl123", ROLE_PL),
-    ("Dewi Lestari", "dewi@cgi.id", "pl123", ROLE_PL),
+    ("Chief Executive Officer", "ceo@cgi.id", "ceo123", ROLE_CEO),
+    ("Head of HR", "hr@cgi.id", "hr123", ROLE_HR),
+    ("Project Leader 1", "andi@cgi.id", "pl123", ROLE_PL),
+    ("Project Leader 2", "dewi@cgi.id", "pl123", ROLE_PL),
 ]
 
 
@@ -491,7 +492,7 @@ def _load_dependencies(conn, project_id=None) -> dict:
 def _enrich(df: pd.DataFrame, dependencies: dict, ref_date: date) -> pd.DataFrame:
     """Menambahkan kolom monitoring: flag, forecast, predecessor (nomor)."""
     if df.empty:
-        for col in ("flag", "forecast_start", "forecast_finish", "predecessors"):
+        for col in ("flag", "display_status", "forecast_start", "forecast_finish", "predecessors"):
             df[col] = []
         return df
     seq_by_id = dict(zip(df["id"], df["seq"]))
@@ -513,6 +514,7 @@ def _enrich(df: pd.DataFrame, dependencies: dict, ref_date: date) -> pd.DataFram
         }
         deps = {a: [p for p in dependencies.get(a, []) if p in acts] for a in acts}
         forecast.update(sch.compute_forecast(acts, deps, ref_date))
+    df["display_status"] = [sch.display_status(s, f) for s, f in zip(df["status"], df["flag"])]
     df["forecast_start"] = df["id"].map(lambda i: forecast[i][0])
     df["forecast_finish"] = df["id"].map(lambda i: forecast[i][1])
     return df
@@ -570,6 +572,8 @@ def get_projects_overview(ref_date: date | None = None) -> pd.DataFrame:
             "Forecast Finish": forecast_finish,
             "Delay (days)": max((forecast_finish - planned_finish).days, 0) if planned_finish else 0,
             "Progress (%)": sch.progress_percent(list(a["duration_days"]), list(a["status"])),
+            "Activities": len(a),
+            "Completed Activities": int((a["status"] == sch.STATUS_COMPLETED).sum()),
             "Status": sch.project_status(list(a["flag"]), list(a["status"]), start, ref_date),
             "Current Activity": current["name"].iloc[0] if not current.empty else "All activities completed",
         })
@@ -671,9 +675,26 @@ def update_corrective_action_status(ca_id, status, user_id):
             add_log(conn, row["project_id"], user_id, f"Corrective action #{ca_id} → {status}")
 
 
+def update_corrective_action(ca_id, issue, action, pic, due_date, status, user_id):
+    """Mengedit isi corrective action yang sudah tercatat."""
+    with get_conn() as conn:
+        old = conn.execute("SELECT status, resolved_at, project_id FROM corrective_actions WHERE id = ?",
+                           (ca_id,)).fetchone()
+        if old is None:
+            return
+        resolved_at = (old["resolved_at"] or now_str()) if status == "Resolved" else None
+        conn.execute(
+            """UPDATE corrective_actions SET issue=?, action=?, pic=?, due_date=?, status=?, resolved_at=?
+               WHERE id=?""",
+            (issue.strip(), action.strip(), pic, due_date.isoformat() if due_date else None, status,
+             resolved_at, ca_id),
+        )
+        add_log(conn, old["project_id"], user_id, f"Edited corrective action #{ca_id} ({status})")
+
+
 def get_corrective_actions(project_id: int | None = None) -> pd.DataFrame:
     sql = """
-        SELECT c.id, c.project_id, p.name AS project, a.seq, a.name AS activity, c.issue, c.action,
+        SELECT c.id, c.project_id, c.activity_id, p.name AS project, a.seq, a.name AS activity, c.issue, c.action,
                c.pic, c.due_date, c.status, u.name AS created_by, c.created_at, c.resolved_at
         FROM corrective_actions c
         JOIN projects p ON p.id = c.project_id
@@ -729,15 +750,15 @@ def seed_demo_projects():
     hr = int(users[users["role"] == ROLE_HR]["id"].iloc[0])
     pls = users[users["role"] == ROLE_PL]["id"].astype(int).tolist()
 
-    p1 = create_project("Instagram Management — Kopi Nusantara", "Kopi Nusantara",
+    p1 = create_project("Project 1", "Client Name",
                         "Monthly social media management (feed, story, reels).",
-                        pls[0], "Rizky (Designer), Nadia (Video Editor), Fajar (Copywriter)",
+                        pls[0], "Designer, Video Editor, Copywriter",
                         t - timedelta(days=75), hr)
     _simulate_progress(p1, pls[0], t)
 
-    p2 = create_project("Social Media Campaign — Batik Lestari", "Batik Lestari",
+    p2 = create_project("Project 2", "Client Name",
                         "Brand awareness campaign for the new collection.",
-                        pls[1], "Rizky (Designer), Fajar (Copywriter)",
+                        pls[1], "Designer, Copywriter",
                         t - timedelta(days=30), hr)
     _simulate_progress(p2, pls[1], t, delays={10: 3, 13: 1})
     acts = get_project_activities(p2)
@@ -746,18 +767,18 @@ def seed_demo_projects():
         p2, int(late["id"]),
         "Audit took longer because the client sent account access 3 days late.",
         "Request access on day 1 of onboarding with a reminder; run the audit in parallel with brand data collection.",
-        "Dewi Lestari", t + timedelta(days=3), pls[1],
+        "Project Leader 2", t + timedelta(days=3), pls[1],
     )
 
-    p3 = create_project("TikTok Content — Sehat Bersama Clinic", "Sehat Bersama Clinic",
+    p3 = create_project("Project 3", "Client Name",
                         "Educational short-video content.",
-                        pls[0], "Nadia (Video Editor), Fajar (Copywriter)",
+                        pls[0], "Video Editor, Copywriter",
                         t - timedelta(days=12), hr, cycles=3)
     _simulate_progress(p3, pls[0], t)
 
-    create_project("Instagram Revamp — Urban Gym", "Urban Gym",
+    create_project("Project 4", "Client Name",
                    "Rebranding of the Instagram account.",
-                   pls[1], "Rizky (Designer)",
+                   pls[1], "Designer",
                    t + timedelta(days=5), hr)
 
 

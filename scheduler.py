@@ -203,7 +203,19 @@ def project_status(flags, statuses, project_start: date, today: date):
         return "At Risk"
     if today < project_start and all(s == STATUS_NOT_STARTED for s in statuses):
         return "Not Started"
-    return "Ongoing"
+    return "In Progress"
+
+
+def display_status(status, flag):
+    """
+    Status yang ditampilkan di tabel & Gantt:
+    status pilihan user (Not Started / In Progress / Completed),
+    tetapi ditandai "Delayed" atau "At Risk" bila jadwalnya terlewat.
+    Status asli user TIDAK diubah otomatis.
+    """
+    if flag in ("Delayed", "At Risk"):
+        return flag
+    return status
 
 
 def progress_percent(durations, statuses):
