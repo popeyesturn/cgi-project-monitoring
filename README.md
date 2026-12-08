@@ -44,10 +44,9 @@ Saat pertama dijalankan, database `data/cgi_pm.db` dibuat otomatis dan diisi aku
 |---|---|---|
 | CEO | ceo@cgi.id | ceo2026 |
 | Head of HR | hr@cgi.id | hr2026 |
-| Project Leader 1 | leader1@cgi.id | leader1-2026 |
-| Project Leader 2 | leader2@cgi.id | leader2-2026 |
+| Project Leader (semua) | leader@cgi.id | leader2026 |
 
-Email memakai jabatan, bukan nama orang, jadi tetap berlaku walaupun orangnya berganti. Nama tampilan dan password bisa diubah di **Settings**.
+Email memakai jabatan, bukan nama orang. Semua Project Leader memakai **satu akun bersama** karena hak aksesnya sama. Nama pribadi Project Leader dibedakan lewat isian *Project Leader* saat membuat atau mengedit proyek. Password bisa diubah di **Settings**.
 Semua role mendapat **akses penuh**. Nama **Project Leader** pada setiap proyek diketik bebas di form proyek, dan tidak terikat dengan akun login.
 
 Kalau nanti hak akses ingin dibatasi, ubah fungsi `can_create_project` dan `can_edit_project` di `database.py`.

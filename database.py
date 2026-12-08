@@ -162,16 +162,18 @@ CREATE TABLE IF NOT EXISTS activity_logs (
 DEMO_USERS = [
     ("Chief Executive Officer", "ceo@cgi.id", "ceo2026", ROLE_CEO),
     ("Head of HR", "hr@cgi.id", "hr2026", ROLE_HR),
-    ("Project Leader 1", "leader1@cgi.id", "leader1-2026", ROLE_PL),
-    ("Project Leader 2", "leader2@cgi.id", "leader2-2026", ROLE_PL),
+    ("Project Leader", "leader@cgi.id", "leader2026", ROLE_PL),   # satu akun bersama untuk semua Project Leader
 ]
 # Akun demo versi lama -> diganti otomatis ke akun baru di atas
-OLD_DEMO_ACCOUNTS = {
-    "ceo@cgi.id": ("ceo@cgi.id", "ceo123"),
-    "hr@cgi.id": ("hr@cgi.id", "hr123"),
-    "andi@cgi.id": ("leader1@cgi.id", "pl123"),
-    "dewi@cgi.id": ("leader2@cgi.id", "pl123"),
-}
+# (email lama, password lama) -> email baru. Akun Project Leader lama digabung menjadi satu.
+OLD_DEMO_ACCOUNTS = [
+    ("ceo@cgi.id", "ceo123", "ceo@cgi.id"),
+    ("hr@cgi.id", "hr123", "hr@cgi.id"),
+    ("andi@cgi.id", "pl123", "leader@cgi.id"),
+    ("leader1@cgi.id", "leader1-2026", "leader@cgi.id"),
+    ("dewi@cgi.id", "pl123", "leader@cgi.id"),
+    ("leader2@cgi.id", "leader2-2026", "leader@cgi.id"),
+]
 
 
 def _migrate(conn):
@@ -192,11 +194,22 @@ def _migrate(conn):
 
     # Perbarui akun demo lama (email & password lama) ke akun demo baru
     new_by_email = {email: (name, pwd) for name, email, pwd, _ in DEMO_USERS}
-    for old_email, (new_email, old_pwd) in OLD_DEMO_ACCOUNTS.items():
+    for old_email, old_pwd, new_email in OLD_DEMO_ACCOUNTS:
         row = conn.execute("SELECT id, password_hash FROM users WHERE email = ?", (old_email,)).fetchone()
-        if row and verify_password(old_pwd, row["password_hash"]):
-            conn.execute("UPDATE users SET email = ?, password_hash = ? WHERE id = ?",
-                         (new_email, hash_password(new_by_email[new_email][1]), row["id"]))
+        if not row or not verify_password(old_pwd, row["password_hash"]):
+            continue
+        target = conn.execute("SELECT id FROM users WHERE email = ?", (new_email,)).fetchone()
+        if target and target["id"] != row["id"]:
+            # Akun tujuan sudah ada -> pindahkan riwayat ke akun tujuan, lalu hapus akun lama
+            for table, col in [("projects", "created_by"), ("projects", "leader_id"),
+                               ("corrective_actions", "created_by"), ("activity_logs", "user_id")]:
+                conn.execute(f"UPDATE {table} SET {col} = ? WHERE {col} = ?", (target["id"], row["id"]))
+            conn.execute("DELETE FROM users WHERE id = ?", (row["id"],))
+        else:
+            name, pwd = new_by_email[new_email]
+            conn.execute("UPDATE users SET email = ?, name = CASE WHEN ? = 'leader@cgi.id' THEN ? ELSE name END, "
+                         "password_hash = ? WHERE id = ?",
+                         (new_email, new_email, name, hash_password(pwd), row["id"]))
 
 
 def init_db(with_demo_projects: bool = True):
@@ -782,14 +795,14 @@ def seed_demo_projects():
                         "Brand awareness campaign for the new collection.",
                         "Project Leader 2", "Designer, Copywriter",
                         t - timedelta(days=30), hr)
-    _simulate_progress(p2, pls[1], t, delays={10: 3, 13: 1})
+    _simulate_progress(p2, pls[0], t, delays={10: 3, 13: 1})
     acts = get_project_activities(p2)
     late = acts[acts["seq"] == 10].iloc[0]
     add_corrective_action(
         p2, int(late["id"]),
         "Audit took longer because the client sent account access 3 days late.",
         "Request access on day 1 of onboarding with a reminder; run the audit in parallel with brand data collection.",
-        "Project Leader 2", t + timedelta(days=3), pls[1],
+        "Project Leader 2", t + timedelta(days=3), pls[0],
     )
 
     p3 = create_project("Project 3", "Client Name",

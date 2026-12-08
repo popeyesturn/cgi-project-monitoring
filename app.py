@@ -18,7 +18,7 @@ st.set_page_config(page_title="CGI Project Scheduling & Monitoring", page_icon=s
 
 # Naikkan angka versi ini setiap kali struktur database / data awal berubah,
 # supaya database online otomatis diperbarui setelah upload ke GitHub.
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 
 @st.cache_resource
@@ -59,8 +59,7 @@ def login_page():
 |---|---|---|
 | CEO | ceo@cgi.id | ceo2026 |
 | Head of HR | hr@cgi.id | hr2026 |
-| Project Leader 1 | leader1@cgi.id | leader1-2026 |
-| Project Leader 2 | leader2@cgi.id | leader2-2026 |
+| Project Leader (all) | leader@cgi.id | leader2026 |
 """
             )
 
