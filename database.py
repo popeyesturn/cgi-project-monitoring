@@ -95,7 +95,8 @@ CREATE TABLE IF NOT EXISTS projects (
     name                 TEXT NOT NULL,
     client_name          TEXT NOT NULL,
     description          TEXT,
-    leader_id            INTEGER REFERENCES users(id),
+    leader_id            INTEGER REFERENCES users(id),     -- (versi lama, tidak dipakai lagi)
+    leader_name          TEXT,                             -- nama Project Leader (diketik bebas)
     team_members         TEXT,
     start_date           TEXT NOT NULL,
     planned_finish_date  TEXT,
@@ -159,11 +160,18 @@ CREATE TABLE IF NOT EXISTS activity_logs (
 # Akun demo (bisa diganti lewat halaman Settings)
 # Nama sengaja dibuat umum (bukan nama orang fiktif); bisa diganti di halaman Settings.
 DEMO_USERS = [
-    ("Chief Executive Officer", "ceo@cgi.id", "ceo123", ROLE_CEO),
-    ("Head of HR", "hr@cgi.id", "hr123", ROLE_HR),
-    ("Project Leader 1", "andi@cgi.id", "pl123", ROLE_PL),
-    ("Project Leader 2", "dewi@cgi.id", "pl123", ROLE_PL),
+    ("Chief Executive Officer", "ceo@cgi.id", "ceo2026", ROLE_CEO),
+    ("Head of HR", "hr@cgi.id", "hr2026", ROLE_HR),
+    ("Project Leader 1", "leader1@cgi.id", "leader1-2026", ROLE_PL),
+    ("Project Leader 2", "leader2@cgi.id", "leader2-2026", ROLE_PL),
 ]
+# Akun demo versi lama -> diganti otomatis ke akun baru di atas
+OLD_DEMO_ACCOUNTS = {
+    "ceo@cgi.id": ("ceo@cgi.id", "ceo123"),
+    "hr@cgi.id": ("hr@cgi.id", "hr123"),
+    "andi@cgi.id": ("leader1@cgi.id", "pl123"),
+    "dewi@cgi.id": ("leader2@cgi.id", "pl123"),
+}
 
 
 def _migrate(conn):
@@ -177,6 +185,18 @@ def _migrate(conn):
         conn.execute("ALTER TABLE projects ADD COLUMN cycles INTEGER NOT NULL DEFAULT 1")
     if "cycle" not in columns("project_activities"):
         conn.execute("ALTER TABLE project_activities ADD COLUMN cycle INTEGER NOT NULL DEFAULT 1")
+    if "leader_name" not in columns("projects"):
+        conn.execute("ALTER TABLE projects ADD COLUMN leader_name TEXT")
+        conn.execute("""UPDATE projects SET leader_name =
+                        (SELECT name FROM users WHERE users.id = projects.leader_id)""")
+
+    # Perbarui akun demo lama (email & password lama) ke akun demo baru
+    new_by_email = {email: (name, pwd) for name, email, pwd, _ in DEMO_USERS}
+    for old_email, (new_email, old_pwd) in OLD_DEMO_ACCOUNTS.items():
+        row = conn.execute("SELECT id, password_hash FROM users WHERE email = ?", (old_email,)).fetchone()
+        if row and verify_password(old_pwd, row["password_hash"]):
+            conn.execute("UPDATE users SET email = ?, password_hash = ? WHERE id = ?",
+                         (new_email, hash_password(new_by_email[new_email][1]), row["id"]))
 
 
 def init_db(with_demo_projects: bool = True):
@@ -329,7 +349,7 @@ def estimate_duration(cycles: int = 1) -> int:
     return (max(f for _, f in schedule.values()) - date(2000, 1, 1)).days + 1
 
 
-def create_project(name, client_name, description, leader_id, team_members, start_date: date, created_by,
+def create_project(name, client_name, description, leader_name, team_members, start_date: date, created_by,
                    cycles: int = 1) -> int:
     """
     Membuat proyek baru DAN langsung membuat jadwal otomatis:
@@ -341,10 +361,10 @@ def create_project(name, client_name, description, leader_id, team_members, star
     """
     with get_conn() as conn:
         cur = conn.execute(
-            """INSERT INTO projects (name, client_name, description, leader_id, team_members,
+            """INSERT INTO projects (name, client_name, description, leader_name, team_members,
                                      start_date, cycles, created_by, created_at)
                VALUES (?,?,?,?,?,?,?,?,?)""",
-            (name.strip(), client_name.strip(), description, leader_id, team_members,
+            (name.strip(), client_name.strip(), description, (leader_name or "").strip(), team_members,
              start_date.isoformat(), cycles, created_by, now_str()),
         )
         project_id = cur.lastrowid
@@ -362,8 +382,7 @@ def create_project(name, client_name, description, leader_id, team_members, star
         durations = {k: by_id[k[0]]["duration_days"] for k in instances}
         schedule = sch.compute_schedule(durations, inst_deps, start_date)
 
-        leader = conn.execute("SELECT name FROM users WHERE id = ?", (leader_id,)).fetchone()
-        leader_name = leader["name"] if leader else "Project Leader"
+        leader_name = (leader_name or "").strip() or "Project Leader"
 
         key_to_activity = {}
         for seq, key in enumerate(instances, start=1):
@@ -399,30 +418,32 @@ def create_project(name, client_name, description, leader_id, team_members, star
 def get_project(project_id: int):
     with get_conn() as conn:
         row = conn.execute(
-            """SELECT p.*, u.name AS leader_name FROM projects p
+            """SELECT p.*, COALESCE(NULLIF(p.leader_name, ''), u.name) AS leader_display FROM projects p
                LEFT JOIN users u ON u.id = p.leader_id WHERE p.id = ?""",
             (project_id,),
         ).fetchone()
     if not row:
         return None
     project = dict(row)
+    project["leader_name"] = project.pop("leader_display")
     project["start_date"] = to_date(project["start_date"])
     project["planned_finish_date"] = to_date(project["planned_finish_date"])
     return project
 
 
-def update_project_info(project_id, name, client_name, description, leader_id, team_members, user_id):
+def update_project_info(project_id, name, client_name, description, leader_name, team_members, user_id):
+    leader_name = (leader_name or "").strip()
     with get_conn() as conn:
         conn.execute(
-            """UPDATE projects SET name=?, client_name=?, description=?, leader_id=?, team_members=?
+            """UPDATE projects SET name=?, client_name=?, description=?, leader_name=?, team_members=?
                WHERE id=?""",
-            (name.strip(), client_name.strip(), description, leader_id, team_members, project_id),
+            (name.strip(), client_name.strip(), description, leader_name, team_members, project_id),
         )
-        leader = conn.execute("SELECT name FROM users WHERE id = ?", (leader_id,)).fetchone()
-        if leader:
+        if leader_name:
+            # Aktivitas milik "Project Leader" ikut memakai nama yang baru
             conn.execute(
                 "UPDATE project_activities SET assignee = ? WHERE project_id = ? AND task_owner = 'Project Leader'",
-                (leader["name"], project_id),
+                (leader_name, project_id),
             )
         add_log(conn, project_id, user_id, f"Updated project information of '{name}'")
 
@@ -545,7 +566,8 @@ def get_projects_overview(ref_date: date | None = None) -> pd.DataFrame:
     ref_date = ref_date or today()
     with get_conn() as conn:
         projects = pd.read_sql_query(
-            """SELECT p.id, p.name, p.client_name, p.leader_id, u.name AS leader_name,
+            """SELECT p.id, p.name, p.client_name, p.leader_id,
+                      COALESCE(NULLIF(p.leader_name, ''), u.name) AS leader_name,
                       p.start_date, p.planned_finish_date, p.cycles
                FROM projects p LEFT JOIN users u ON u.id = p.leader_id ORDER BY p.id DESC""",
             conn,
@@ -752,13 +774,13 @@ def seed_demo_projects():
 
     p1 = create_project("Project 1", "Client Name",
                         "Monthly social media management (feed, story, reels).",
-                        pls[0], "Designer, Video Editor, Copywriter",
+                        "Project Leader 1", "Designer, Video Editor, Copywriter",
                         t - timedelta(days=75), hr)
     _simulate_progress(p1, pls[0], t)
 
     p2 = create_project("Project 2", "Client Name",
                         "Brand awareness campaign for the new collection.",
-                        pls[1], "Designer, Copywriter",
+                        "Project Leader 2", "Designer, Copywriter",
                         t - timedelta(days=30), hr)
     _simulate_progress(p2, pls[1], t, delays={10: 3, 13: 1})
     acts = get_project_activities(p2)
@@ -772,13 +794,13 @@ def seed_demo_projects():
 
     p3 = create_project("Project 3", "Client Name",
                         "Educational short-video content.",
-                        pls[0], "Video Editor, Copywriter",
+                        "Project Leader 1", "Video Editor, Copywriter",
                         t - timedelta(days=12), hr, cycles=3)
     _simulate_progress(p3, pls[0], t)
 
     create_project("Project 4", "Client Name",
                    "Rebranding of the Instagram account.",
-                   pls[1], "Designer",
+                   "Project Leader 2", "Designer",
                    t + timedelta(days=5), hr)
 
 

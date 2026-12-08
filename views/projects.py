@@ -11,9 +11,6 @@ user = current_user()
 page_header("Projects", "Create projects and generate their schedules automatically from the CGI SOP.",
             ["Projects"])
 
-leaders = db.get_users(db.ROLE_PL)
-leader_ids = leaders["id"].astype(int).tolist()
-leader_names = dict(zip(leader_ids, leaders["name"]))
 WORKFLOW = "CGI Social Media Management SOP"
 
 
@@ -26,9 +23,7 @@ def create_project_dialog():
         client = c2.text_input("Client Name *", placeholder="Client Name")
         description = st.text_area("Project Description")
         c3, c4 = st.columns(2)
-        default_leader = leader_ids.index(user["id"]) if user["id"] in leader_ids else 0
-        leader_id = c3.selectbox("Project Leader *", leader_ids, index=default_leader,
-                                 format_func=lambda i: leader_names[i])
+        leader_name = c3.text_input("Project Leader *", placeholder="Type the project leader's name")
         start = c4.date_input("Project Start Date *", value=db.today(), format="DD/MM/YYYY")
         c5, c6 = st.columns(2)
         c5.selectbox("Workflow Template *", [WORKFLOW])
@@ -44,10 +39,10 @@ def create_project_dialog():
                    "3 times, and Post-Project runs once at the end.")
         submitted = st.form_submit_button("Create project & generate schedule", type="primary")
     if submitted:
-        if not name.strip() or not client.strip():
-            st.error("Project Name and Client Name are required.")
+        if not name.strip() or not client.strip() or not leader_name.strip():
+            st.error("Project Name, Client Name, and Project Leader are required.")
         else:
-            pid = db.create_project(name, client, description, leader_id, team, start, user["id"], cycles)
+            pid = db.create_project(name, client, description, leader_name, team, start, user["id"], cycles)
             p = db.get_project(pid)
             st.session_state["selected_project_id"] = pid
             flash(f"Project created. Estimated finish: {fmt_date(p['planned_finish_date'])}")
@@ -92,7 +87,7 @@ if status_filter:
 
 # ---------------- Daftar proyek ----------------
 st.markdown("#### Project List")
-widths = [2.4, 1.6, 1.15, 1.15, 0.9, 1.6, 1.1, 0.95]
+widths = [2.2, 1.5, 1.1, 1.1, 0.85, 1.45, 1.35, 1.15]
 with st.container(border=True):
     head = st.columns(widths)
     for col, title in zip(head, ["Project Name", "Project Leader", "Start Date", "Est. Finish", "Activities",
@@ -113,7 +108,7 @@ with st.container(border=True):
         cols[4].markdown(f"{r['Completed Activities']}/{r['Activities']}")
         cols[5].markdown(progress_bar(r["Progress (%)"]), unsafe_allow_html=True)
         cols[6].markdown(pill(r["Status"]), unsafe_allow_html=True)
-        a1, a2 = cols[7].columns(2)
+        a1, a2 = cols[7].columns(2, gap="small")
         if a1.button("", key=f"view_{pid}", icon=":material/visibility:", help="View details"):
             st.session_state["selected_project_id"] = pid
             st.rerun()
@@ -192,11 +187,10 @@ with tab_edit:
             client = c2.text_input("Client Name", value=project["client_name"])
             description = st.text_area("Project Description", value=project["description"] or "")
             c3, c4 = st.columns(2)
-            idx = leader_ids.index(project["leader_id"]) if project["leader_id"] in leader_ids else 0
-            leader_id = c3.selectbox("Project Leader", leader_ids, index=idx, format_func=lambda i: leader_names[i])
+            leader_name = c3.text_input("Project Leader", value=project["leader_name"] or "")
             team = c4.text_input("Project Team Members", value=project["team_members"] or "")
             if st.form_submit_button("Save changes", type="primary"):
-                db.update_project_info(project["id"], name, client, description, leader_id, team, user["id"])
+                db.update_project_info(project["id"], name, client, description, leader_name, team, user["id"])
                 flash("Project updated.")
                 st.rerun()
 

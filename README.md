@@ -10,9 +10,9 @@ Fitur (sesuai PRD):
 | Dashboard | Dashboard | Total / ongoing / completed / delayed project, ringkasan proyek, upcoming deadlines, recent activity |
 | Project Management | Projects | Membuat, melihat, mengedit, dan menghapus proyek |
 | Automated Project Scheduling | Projects | Jadwal aktivitas SOP dibuat otomatis dari tanggal mulai proyek; pilihan kontrak 1 siklus atau 3 bulan |
-| Gantt Chart Visualization | Gantt Chart | Timeline baseline & forecast, skala harian/mingguan/bulanan, tanggal mulai proyek |
+| Gantt Chart Visualization | Gantt Chart | Timeline yang bisa digeser ke samping (kolom aktivitas tetap di kiri), skala Day/Week/Month, baseline & forecast, tanggal mulai proyek |
 | Activity Monitoring | Activities | Status aktivitas, PIC, tanggal aktual, indikator *At Risk* / *Delayed* |
-| Corrective Action Documentation | Activities → Corrective Actions | Mencatat masalah, tindakan perbaikan, PIC, target, dan status |
+| Corrective Action Documentation | Activities (klik baris aktivitas) | Mencatat dan mengedit masalah, tindakan perbaikan, PIC, target, serta status, langsung di panel aktivitas yang dipilih |
 | Settings | Settings | Profil, ganti password, preferensi tampilan, master data SOP |
 
 ---
@@ -42,13 +42,15 @@ Saat pertama dijalankan, database `data/cgi_pm.db` dibuat otomatis dan diisi aku
 ### Akun demo
 | Role | Email | Password |
 |---|---|---|
-| CEO | ceo@cgi.id | ceo123 |
-| Head of HR | hr@cgi.id | hr123 |
-| Project Leader | andi@cgi.id | pl123 |
-| Project Leader | dewi@cgi.id | pl123 |
+| CEO | ceo@cgi.id | ceo2026 |
+| Head of HR | hr@cgi.id | hr2026 |
+| Project Leader 1 | leader1@cgi.id | leader1-2026 |
+| Project Leader 2 | leader2@cgi.id | leader2-2026 |
 
-Semua role mendapat **akses penuh**: membuat, mengedit, dan menghapus proyek, meng-update aktivitas, serta mencatat corrective action.
-Kalau nanti ingin dibatasi, ubah fungsi `can_create_project` dan `can_edit_project` di `database.py`.
+Email memakai jabatan, bukan nama orang, jadi tetap berlaku walaupun orangnya berganti. Nama tampilan dan password bisa diubah di **Settings**.
+Semua role mendapat **akses penuh**. Nama **Project Leader** pada setiap proyek diketik bebas di form proyek, dan tidak terikat dengan akun login.
+
+Kalau nanti hak akses ingin dibatasi, ubah fungsi `can_create_project` dan `can_edit_project` di `database.py`.
 
 ---
 
@@ -86,6 +88,7 @@ cgi-project-monitoring/
 ├── app.py            ← file utama: login + menu navigasi
 ├── database.py       ← schema database + semua fungsi simpan/ambil data (CRUD)
 ├── scheduler.py      ← logika penjadwalan otomatis (forward pass, finish-to-start)
+├── gantt_chart.py    ← pembuat tampilan Gantt Chart (HTML, bisa digeser ke samping)
 ├── sop_data.py       ← 28 aktivitas SOP + durasi (SLA) + dependensi
 ├── auth.py           ← hashing password
 ├── ui.py             ← design system: warna, status pill, kartu, tabel, header halaman
@@ -205,7 +208,7 @@ Contoh (mulai 1 Desember 2026): aktivitas 1 (1 hari) berlangsung 1–1 Des, akti
 
 **Kontrak 3 bulan:** saat membuat proyek, pilih *3 months*. Pre-Project (#1–9, 10 hari) dijalankan sekali, fase Project (#10–25, 46 hari) diulang 3 kali, lalu Post-Project (#26–28, 3 hari) sekali di akhir. Totalnya 60 aktivitas dan **151 hari**. Setiap siklus baru dimulai setelah siklus sebelumnya selesai.
 
-**Skala Gantt Chart:** *Daily* menampilkan setiap tanggal dalam satu bulan (pilih bulannya, Sabtu/Minggu diarsir), *Weekly* menandai setiap hari Senin, dan *Monthly* menampilkan bulan kalender penuh.
+**Gantt Chart:** dibuat dengan HTML/CSS (`gantt_chart.py`). Timeline bisa digeser ke samping dan otomatis dibuka di posisi *hari ini*. *Day* menampilkan setiap tanggal (Sabtu/Minggu diarsir), *Week* menampilkan setiap minggu, dan *Month* menampilkan setiap bulan. Pada mode *Forecast*, garis abu-abu tipis di bawah batang menunjukkan rencana awal (baseline).
 
 **Indikator monitoring**
 | Indikator | Arti |
@@ -239,7 +242,7 @@ Untuk skripsi, lengkapi dengan **black-box testing** (tabel skenario → hasil y
 | 3 | Set aktivitas #2 *In Progress* sebelum #1 selesai | Ditolak dengan pesan aturan finish-to-start |
 | 4 | Aktivitas melewati planned finish dan belum selesai | Ditandai 🔴 Delayed, status proyek menjadi Delayed |
 | 5 | Tambah corrective action | Muncul di tabel dan di Recent Activity dashboard |
-| 6 | Login sebagai CEO | Tidak ada tombol edit (view-only) |
+| 6 | Klik baris aktivitas di halaman Activities | Panel kanan menampilkan aktivitas itu beserta Corrective Action & Update Status |
 
 ## 8. Batasan (untuk bagian *limitations* skripsi)
 - Database SQLite, sehingga data tidak permanen di Streamlit Community Cloud.

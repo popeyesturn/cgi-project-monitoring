@@ -99,15 +99,23 @@ def test_database_end_to_end(tmp_path=None):
     assert statuses["Project 3"] == "In Progress"
     assert statuses["Project 4"] == "Not Started"
 
-    user = db.authenticate("hr@cgi.id", "hr123")
+    for email, pwd in [("ceo@cgi.id", "ceo2026"), ("leader1@cgi.id", "leader1-2026"),
+                       ("leader2@cgi.id", "leader2-2026")]:
+        assert db.authenticate(email, pwd), email
+    user = db.authenticate("hr@cgi.id", "hr2026")
     assert user and user["role"] == db.ROLE_HR
     assert db.authenticate("hr@cgi.id", "wrong") is None
+    assert db.authenticate("leader1@cgi.id", "leader2-2026") is None
 
     # Proyek baru -> 28 aktivitas terjadwal otomatis
     start = db.today()
-    pid = db.create_project("Test", "Client X", "", 3, "", start, user["id"])
+    pid = db.create_project("Test", "Client X", "", "Budi", "", start, user["id"])
     acts = db.get_project_activities(pid)
     assert len(acts) == 28
+    assert db.get_project(pid)["leader_name"] == "Budi"
+    assert acts[acts["task_owner"] == "Project Leader"]["assignee"].eq("Budi").all()
+    db.update_project_info(pid, "Test", "Client X", "", "Rina", "", user["id"])
+    assert db.get_project(pid)["leader_name"] == "Rina"
     assert db.get_project(pid)["planned_finish_date"] == start + timedelta(days=58)
 
     # Aturan finish-to-start: aktivitas #2 belum boleh dimulai
@@ -125,7 +133,7 @@ def test_database_end_to_end(tmp_path=None):
     assert len(db.get_corrective_actions(pid)) == 1
 
     # Kontrak 3 bulan
-    pid3 = db.create_project("Test 3M", "Client Y", "", 3, "", start, user["id"], cycles=3)
+    pid3 = db.create_project("Test 3M", "Client Y", "", "Sari", "", start, user["id"], cycles=3)
     acts3 = db.get_project_activities(pid3)
     assert len(acts3) == 60 and sorted(acts3["cycle"].unique().tolist()) == [1, 2, 3]
     assert db.get_project(pid3)["planned_finish_date"] == start + timedelta(days=150)

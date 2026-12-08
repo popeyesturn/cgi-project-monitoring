@@ -80,14 +80,16 @@ div[data-testid="stTabs"] button[aria-selected="true"] p {{ color: {PLUM}; font-
 .cgi-stat-value {{ color: {TEXT}; font-size: 1.7rem; font-weight: 700; line-height: 1.3; }}
 .cgi-stat-note {{ color: {MUTED}; font-size: 0.78rem; }}
 
-.pill {{ display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 0.78rem;
+.pill {{ display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 0.74rem; max-width: 100%;
     font-weight: 600; white-space: nowrap; }}
 .cgi-bar {{ background: {SOFT}; border-radius: 999px; height: 8px; width: 100%; min-width: 70px; }}
 .cgi-bar > div {{ background: {PLUM}; height: 8px; border-radius: 999px; }}
 .cgi-bar-wrap {{ display: flex; align-items: center; gap: 8px; }}
 .cgi-bar-wrap span {{ font-size: 0.8rem; color: {MUTED}; min-width: 34px; }}
 
-.cgi-table {{ width: 100%; border-collapse: collapse; font-size: 0.86rem; }}
+.cgi-table-wrap {{ width: 100%; overflow-x: auto; }}
+.cgi-table {{ width: 100%; border-collapse: collapse; font-size: 0.86rem; border: none !important; margin: 0; }}
+.cgi-table th, .cgi-table td {{ border-left: none !important; border-right: none !important; border-top: none !important; }}
 .cgi-table th {{ text-align: left; color: {MUTED}; font-weight: 600; font-size: 0.78rem; text-transform: uppercase;
     letter-spacing: 0.02em; padding: 9px 10px; border-bottom: 1px solid {BORDER}; background: {SOFT}; }}
 .cgi-table td {{ padding: 9px 10px; border-bottom: 1px solid {BORDER}; color: {TEXT}; vertical-align: middle;
@@ -164,7 +166,8 @@ def table(headers, rows, empty="No data.") -> str:
             body.append("<tr>" + "".join(f"<td>{c}</td>" for c in r) + "</tr>")
     if not rows:
         body.append(f"<tr><td colspan='{len(headers)}' class='muted'>{esc(empty)}</td></tr>")
-    return f"<table class='cgi-table'><thead><tr>{head}</tr></thead><tbody>{''.join(body)}</tbody></table>"
+    return (f"<div class='cgi-table-wrap'><table class='cgi-table'><thead><tr>{head}</tr></thead>"
+            f"<tbody>{''.join(body)}</tbody></table></div>")
 
 
 def initials(name: str) -> str:
