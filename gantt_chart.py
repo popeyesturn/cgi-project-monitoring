@@ -14,7 +14,7 @@ from datetime import date, timedelta
 from html import escape
 
 ROW_H = 34          # tinggi baris aktivitas (px)
-LEFT_W = 450        # lebar kolom kiri (px)
+LEFT_W = 400        # lebar kolom kiri (px)
 UNIT_PX = {"Day": 34, "Week": 14, "Month": 5}   # lebar 1 hari pada tiap skala
 
 PLUM, PURPLE, SOFT, BORDER, TEXT, MUTED = "#342756", "#7963A6", "#F2EEFA", "#E5E0ED", "#282333", "#70677F"
@@ -101,7 +101,8 @@ def build_gantt_html(rows, range_start: date, range_end: date, scale: str, today
         seg_end = min(next_month(m) - timedelta(days=1), range_end)
         w = ((seg_end - seg_start).days + 1) * u
         label = m.strftime("%B %Y") if w >= 110 else (m.strftime("%b %y") if w >= 44 else "")
-        months_html += f"<div class='mseg' style='left:{x(seg_start)}px;width:{w}px'>{label}</div>"
+        months_html += (f"<div class='mseg' style='left:{x(seg_start)}px;width:{w}px'>"
+                        f"<span>{label}</span></div>")
         m = next_month(m)
 
     lower = ""
@@ -180,7 +181,7 @@ def build_gantt_html(rows, range_start: date, range_end: date, scale: str, today
     .lc {{ display: flex; align-items: center; gap: 8px; height: {ROW_H}px; padding: 0 12px; font-size: 13px; }}
     .lc .no {{ width: 24px; color: {MUTED}; font-variant-numeric: tabular-nums; }}
     .lc .nm {{ flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }}
-    .lc .ow {{ width: 104px; color: {MUTED}; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }}
+    .lc .ow {{ width: 92px; color: {MUTED}; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }}
     .lc .sla {{ width: 34px; text-align: right; color: {MUTED}; }}
     .lc.head {{ height: auto; padding-bottom: 8px; font-size: 11px; font-weight: 700; text-transform: uppercase;
                 letter-spacing: .03em; color: {MUTED}; }}
@@ -204,8 +205,9 @@ def build_gantt_html(rows, range_start: date, range_end: date, scale: str, today
     .mark.start {{ border-color: #3FA86B; }}
     .hdr {{ position: relative; }}
     .mrow {{ position: absolute; top: 0; left: 0; right: 0; height: 24px; }}
-    .mseg {{ position: absolute; top: 0; height: 24px; line-height: 24px; padding-left: 8px; font-size: 12px;
-             font-weight: 700; color: {PLUM}; border-left: 1px solid {BORDER}; white-space: nowrap; overflow: hidden; }}
+    .mseg {{ position: absolute; top: 0; height: 24px; line-height: 24px; font-size: 12px; font-weight: 700;
+             color: {PLUM}; border-left: 1px solid {BORDER}; white-space: nowrap; }}
+    .mseg span {{ position: sticky; left: {LEFT_W + 8}px; padding: 0 8px; background: #fff; }}
     .lrow {{ position: absolute; top: 26px; left: 0; right: 0; height: 36px; }}
     .dcell {{ position: absolute; top: 0; height: 36px; text-align: center; font-size: 12px; line-height: 1.15;
               padding-top: 3px; color: {TEXT}; border-left: 1px solid {BORDER}; }}
