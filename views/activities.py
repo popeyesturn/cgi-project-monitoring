@@ -70,20 +70,16 @@ def ca_summary(activity_id) -> str:
     if c.empty:
         return "—"
     open_n = int((c["status"] != "Resolved").sum())
-    return f"{len(c)} recorded" + (f" · {open_n} open" if open_n else " · resolved")
+    return f"{open_n} open" if open_n else f"{len(c)} resolved"
 
 
 # ---------------- Pilihan aktivitas (dari klik tabel) ----------------
 table_df = view.assign(
     No=view["seq"].map(lambda n: f"{n:02d}"),
     Activity=view.apply(lambda r: activity_label(r, multi_cycle)[4:], axis=1),
-    Owner=view["task_owner"],
-    Start=view["planned_start"].map(fmt_date),
-    Finish=view["planned_finish"].map(fmt_date),
     Status=view["display_status"],
     CA=view["id"].map(ca_summary),
-)[["No", "Activity", "Owner", "Start", "Finish", "Status", "CA"]].rename(
-    columns={"Owner": "Task Owner", "CA": "Corrective Action"})
+)[["No", "Activity", "Status", "CA"]].rename(columns={"CA": "Corrective Action"})
 
 
 def status_style(value):
@@ -97,11 +93,12 @@ def ca_style(value):
 
 styler = table_df.style.map(status_style, subset=["Status"]).map(ca_style, subset=["Corrective Action"])
 
-left, right = st.columns([1.45, 1], gap="medium")
+left, right = st.columns([1.55, 1], gap="medium")
 
 with left:
     st.markdown("##### Activity List")
-    st.caption("👆 **Click a row** to open that activity in the panel on the right.")
+    st.caption("👆 **Click a row** (or its checkbox) to open that activity in the panel on the right. "
+               "Dates, task owner and dependency are shown in the panel.")
     if view.empty:
         st.info("No activities match the search / filters.")
         event = None
@@ -111,8 +108,10 @@ with left:
             styler, hide_index=True, height=min(38 + 35 * len(table_df), 640),
             on_select="rerun", selection_mode="single-row", key=f"acts_{project['id']}_{filter_key}",
             column_config={
-                "No": st.column_config.TextColumn(width="small"),
-                "Activity": st.column_config.TextColumn(width="large"),
+                "No": st.column_config.TextColumn("No", width=45),
+                "Activity": st.column_config.TextColumn("Activity", width="large"),
+                "Status": st.column_config.TextColumn("Status", width=100),
+                "Corrective Action": st.column_config.TextColumn("Corrective Action", width=125),
             },
         )
 
